@@ -166,22 +166,29 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Operation result",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "workflows"
-                  ],
                   "properties": {
                     "workflows": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/NativeWorkflow"
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/NativeWorkflow"
+                          },
+                          {
+                            "$ref": "#/components/schemas/NativeProductWorkflow"
+                          }
+                        ]
                       }
                     }
-                  }
+                  },
+                  "required": [
+                    "workflows"
+                  ]
                 }
               }
             }
@@ -198,7 +205,9 @@
           "500": {
             "$ref": "#/components/responses/NativeError500"
           }
-        }
+        },
+        "x-cli-command": "workflow list",
+        "x-mcp-tool": "workflow_list"
       },
       "post": {
         "summary": "Save a local workflow",
@@ -215,19 +224,26 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Operation result",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "workflow"
-                  ],
                   "properties": {
                     "workflow": {
-                      "$ref": "#/components/schemas/NativeWorkflow"
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/NativeWorkflow"
+                        },
+                        {
+                          "$ref": "#/components/schemas/NativeProductWorkflow"
+                        }
+                      ]
                     }
-                  }
+                  },
+                  "required": [
+                    "workflow"
+                  ]
                 }
               }
             }
@@ -253,11 +269,20 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NativeWorkflow"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/NativeWorkflow"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NativeProductWorkflow"
+                  }
+                ]
               }
             }
           }
-        }
+        },
+        "x-cli-command": "workflow save",
+        "x-mcp-tool": "workflow_save"
       }
     },
     "/api/workflows/{id}": {
@@ -315,8 +340,8 @@
     },
     "/api/workflows/{id}/run": {
       "post": {
-        "summary": "Run a local workflow",
-        "description": "Run the saved workflow on 1-4 distinct QA profiles within a shared finite budget. Return per-profile outcomes and generated artifacts.",
+        "summary": "Run a saved workflow",
+        "description": "Run authorized extraction or local QA steps. CLI exits: 0 succeeded, 1 failed, 3 partial, 4 unknown, 130 cancelled.",
         "operationId": "native_workflow_run",
         "security": [
           {},
@@ -329,11 +354,18 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Operation result",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NativeQaWorkflowRunReport"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NativeProductWorkflowRun"
+                    }
+                  ]
                 }
               }
             }
@@ -382,7 +414,9 @@
               "$ref": "#/components/schemas/NativeWorkflowId"
             }
           }
-        ]
+        ],
+        "x-cli-command": "workflow run",
+        "x-mcp-tool": "workflow_run"
       }
     },
     "/api/fleet/sync": {
@@ -854,6 +888,588 @@
           }
         }
       }
+    },
+    "/api/integrations/scrapling/status": {
+      "get": {
+        "summary": "Read Scrapling availability and version status",
+        "operationId": "native_scrapling_status",
+        "x-mcp-tool": "scrapling_status",
+        "x-cli-command": "scrapling status",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeScraplingStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        }
+      }
+    },
+    "/api/integrations/scrapling/extract": {
+      "post": {
+        "summary": "Extract bounded authorized HTML",
+        "operationId": "native_scrapling_extract",
+        "x-mcp-tool": "scrapling_extract",
+        "x-cli-command": "scrapling extract",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeScraplingResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeScraplingExtract"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/integrations/scrapling/updates/check": {
+      "post": {
+        "summary": "Check upstream metadata without installing",
+        "operationId": "native_scrapling_update_check",
+        "x-mcp-tool": "scrapling_update_check",
+        "x-cli-command": "scrapling update check",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeScraplingStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        }
+      }
+    },
+    "/api/integrations/scrapling/updates/apply": {
+      "post": {
+        "summary": "Install, test and activate an isolated runtime",
+        "operationId": "native_scrapling_update_apply",
+        "x-mcp-tool": "scrapling_update_apply",
+        "x-cli-command": "scrapling update apply",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeScraplingStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        }
+      }
+    },
+    "/api/integrations/scrapling/updates/config": {
+      "put": {
+        "summary": "Set automatic runtime updates",
+        "operationId": "native_scrapling_update_config",
+        "x-mcp-tool": "scrapling_update_config",
+        "x-cli-command": "scrapling update config",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeScraplingStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "auto_update": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "auto_update"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflows/runs": {
+      "get": {
+        "summary": "List persisted extraction workflow runs",
+        "operationId": "native_workflow_runs",
+        "x-mcp-tool": "workflow_runs",
+        "x-cli-command": "workflow runs",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/NativeProductWorkflowRun"
+                      }
+                    }
+                  },
+                  "required": [
+                    "runs"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        }
+      }
+    },
+    "/api/workflows/runs/{run_id}/cancel": {
+      "post": {
+        "summary": "Request extraction workflow cancellation",
+        "operationId": "native_workflow_cancel",
+        "x-mcp-tool": "workflow_cancel",
+        "x-cli-command": "workflow cancel",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeProductWorkflowRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        },
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NativePortableId"
+            }
+          }
+        ]
+      }
+    },
+    "/api/providers/numera-core-v2": {
+      "get": {
+        "summary": "Read the Numera Core v2 provider status",
+        "operationId": "native_engine_providers",
+        "x-mcp-tool": "engine_providers",
+        "x-cli-command": "engines status",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeCoreV2Descriptor"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        }
+      }
+    },
+    "/api/profiles/{id}/capabilities": {
+      "get": {
+        "summary": "Read effective backend capabilities",
+        "operationId": "native_profile_capabilities",
+        "x-mcp-tool": "profile_capabilities",
+        "x-cli-command": "profiles capabilities <id>",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeBackendCapabilities"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NativePortableId"
+            }
+          }
+        ]
+      }
+    },
+    "/api/profiles/{id}/effective-identity": {
+      "get": {
+        "summary": "Read the stored Camoufox effective identity",
+        "operationId": "native_profile_effective_identity",
+        "x-mcp-tool": "profile_effective_identity",
+        "x-cli-command": "profiles identity show <id>",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/NativeEffectiveIdentity"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NativePortableId"
+            }
+          }
+        ]
+      }
+    },
+    "/api/profiles/{id}/effective-identity/regenerate": {
+      "post": {
+        "summary": "Request a fresh identity on the next Camoufox launch",
+        "operationId": "native_regenerate_profile_identity",
+        "x-mcp-tool": "regenerate_profile_identity",
+        "x-cli-command": "profiles identity regenerate <id>",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "profile_id": {
+                      "$ref": "#/components/schemas/NativePortableId"
+                    },
+                    "pending": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "profile_id",
+                    "pending"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NativePortableId"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -1198,15 +1814,19 @@
               }
             ],
             "description": "The first step navigates to a loopback fixture. Eval and cookie export remain explicit profile operations."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "qa"
+            ],
+            "default": "qa"
           }
         }
       },
       "NativeWorkflowRun": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "profile_ids"
-        ],
         "properties": {
           "profile_ids": {
             "type": "array",
@@ -1216,6 +1836,11 @@
             "minItems": 1,
             "maxItems": 4,
             "uniqueItems": true
+          },
+          "background": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return a running extraction workflow immediately. QA workflows run inline."
           }
         }
       },
@@ -1306,6 +1931,675 @@
           }
         },
         "description": "One JSON-RPC message, at most 1 MiB. Batch arrays are refused. Unrecognized methods, including notification method names, return no response body when id is missing or null. Supported request methods may return id:null when id is omitted."
+      },
+      "NativeWorkflowOutcome": {
+        "type": "string",
+        "enum": [
+          "succeeded",
+          "partial",
+          "failed",
+          "cancelled",
+          "outcome_unknown"
+        ]
+      },
+      "NativeExtractStatus": {
+        "type": "string",
+        "enum": [
+          "succeeded",
+          "invalid_selector",
+          "unavailable",
+          "failed",
+          "cancelled",
+          "outcome_unknown"
+        ]
+      },
+      "NativeScraplingExtract": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1
+          },
+          "job_id": {
+            "$ref": "#/components/schemas/NativePortableId"
+          },
+          "profile_id": {
+            "$ref": "#/components/schemas/NativePortableId"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "page_html",
+              "page_snapshot",
+              "http_isolated",
+              "cdp_attach"
+            ],
+            "default": "page_html"
+          },
+          "origin": {
+            "type": "string",
+            "description": "Authorized HTTP(S) origin without credentials, path, query or fragment."
+          },
+          "url": {
+            "type": "string",
+            "description": "Same-origin URL for isolated HTTP only."
+          },
+          "selector": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "selectors": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "minItems": 1,
+            "maxItems": 8
+          },
+          "max_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 131072
+          },
+          "deadline_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30000
+          }
+        },
+        "required": [
+          "origin"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "selector"
+            ]
+          },
+          {
+            "required": [
+              "selectors"
+            ]
+          }
+        ]
+      },
+      "NativeScraplingResult": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1
+          },
+          "job_id": {
+            "$ref": "#/components/schemas/NativePortableId"
+          },
+          "status": {
+            "$ref": "#/components/schemas/NativeExtractStatus"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 200
+            },
+            "maxItems": 8
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "runtime_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "schema_version",
+          "job_id",
+          "status",
+          "rows",
+          "warnings",
+          "truncated",
+          "runtime_version"
+        ]
+      },
+      "NativeScraplingStatus": {
+        "type": "object",
+        "properties": {
+          "installed_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latest_upstream_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "known_good_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_checked_utc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "compatibility_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schema_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "progress": {
+            "type": "string"
+          },
+          "blocked_candidates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "auto_update": {
+            "type": "boolean"
+          },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "page_html": {
+                "type": "boolean"
+              },
+              "cdp_attach": {
+                "type": "boolean"
+              },
+              "http_isolated": {
+                "type": "boolean"
+              },
+              "request_recording": {
+                "type": "boolean"
+              },
+              "retention": {
+                "type": "boolean"
+              },
+              "ad_blocking": {
+                "type": "boolean"
+              },
+              "shares_browser_identity": {
+                "type": "boolean"
+              },
+              "firefox": {
+                "type": "string",
+                "enum": [
+                  "parser_only"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "installed_version",
+          "active_version",
+          "latest_upstream_version",
+          "known_good_version",
+          "last_checked_utc",
+          "compatibility_reason",
+          "schema_version",
+          "enabled",
+          "available",
+          "progress",
+          "blocked_candidates",
+          "auto_update",
+          "capabilities"
+        ]
+      },
+      "NativeProductWorkflow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/NativeWorkflowId"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "extract"
+            ]
+          },
+          "schema_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "profile_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NativePortableId"
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true
+          },
+          "origins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 16
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "origin": {
+                  "type": "string"
+                },
+                "selector": {
+                  "type": "string",
+                  "maxLength": 512
+                }
+              },
+              "required": [
+                "origin",
+                "selector"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mode",
+          "schema_version",
+          "revision",
+          "profile_ids",
+          "origins",
+          "steps"
+        ]
+      },
+      "NativeProductWorkflowRun": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "$ref": "#/components/schemas/NativePortableId"
+          },
+          "workflow_id": {
+            "$ref": "#/components/schemas/NativeWorkflowId"
+          },
+          "workflow_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "extract"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "completed"
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NativeWorkflowOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "type": "number"
+          },
+          "finished_at": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cancelled": {
+            "type": "boolean"
+          },
+          "per_profile_results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "profile_id": {
+                  "$ref": "#/components/schemas/NativePortableId"
+                },
+                "outcome": {
+                  "$ref": "#/components/schemas/NativeWorkflowOutcome"
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "step": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 16
+                      },
+                      "outcome": {
+                        "$ref": "#/components/schemas/NativeWorkflowOutcome"
+                      },
+                      "status": {
+                        "$ref": "#/components/schemas/NativeExtractStatus"
+                      },
+                      "matches": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "truncated": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "step",
+                      "outcome",
+                      "status",
+                      "matches",
+                      "truncated"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "profile_id",
+                "outcome",
+                "steps"
+              ]
+            }
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {}
+          }
+        },
+        "required": [
+          "run_id",
+          "workflow_id",
+          "workflow_revision",
+          "mode",
+          "status",
+          "outcome",
+          "started_at",
+          "finished_at",
+          "cancelled",
+          "per_profile_results",
+          "artifacts"
+        ]
+      },
+      "NativeQaWorkflowRunReport": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "qa"
+            ]
+          },
+          "workflow_id": {
+            "$ref": "#/components/schemas/NativeWorkflowId"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NativeWorkflowOutcome"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "profile_id": {
+                  "$ref": "#/components/schemas/NativePortableId"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "outcome": {
+                  "$ref": "#/components/schemas/NativeWorkflowOutcome"
+                },
+                "steps_completed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16
+                },
+                "duration_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "artifacts": {
+                  "type": "array",
+                  "items": {}
+                }
+              },
+              "required": [
+                "profile_id",
+                "ok",
+                "outcome",
+                "steps_completed",
+                "duration_ms",
+                "error",
+                "artifacts"
+              ]
+            }
+          }
+        },
+        "required": [
+          "mode",
+          "workflow_id",
+          "outcome",
+          "results"
+        ]
+      },
+      "NativeCoreV2Descriptor": {
+        "type": "object",
+        "properties": {
+          "contract_major": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 2
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "incompatible",
+              "installed"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "installed_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "binary_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "contract_major",
+          "status",
+          "reason",
+          "installed_version",
+          "binary_path"
+        ]
+      },
+      "NativeBackendCapabilities": {
+        "type": "object",
+        "properties": {
+          "engine_family": {
+            "type": "string"
+          },
+          "requested_os": {
+            "type": "string"
+          },
+          "effective_os": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "applied",
+                    "partial",
+                    "unsupported"
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            }
+          },
+          "compatible": {
+            "type": "boolean"
+          },
+          "migration_status": {
+            "type": "string",
+            "enum": [
+              "current",
+              "requires_migration"
+            ]
+          },
+          "requested_mobile": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "engine_family",
+          "requested_os",
+          "effective_os",
+          "fields",
+          "compatible",
+          "migration_status",
+          "requested_mobile"
+        ]
+      },
+      "NativeEffectiveIdentity": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "integer"
+          },
+          "generator_version": {
+            "type": "string"
+          },
+          "profile_id": {
+            "$ref": "#/components/schemas/NativePortableId"
+          },
+          "engine_family": {
+            "type": "string"
+          },
+          "seed": {
+            "type": "number"
+          },
+          "salt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resolved_fields": {
+            "type": "object"
+          },
+          "created_at": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated_at": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "schema_version",
+          "generator_version",
+          "profile_id",
+          "engine_family",
+          "seed",
+          "salt",
+          "resolved_fields",
+          "created_at",
+          "updated_at"
+        ]
       }
     },
     "responses": {

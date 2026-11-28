@@ -83,8 +83,10 @@ pub fn parse_line(line: &str) -> Option<Value> {
     let kind = match scheme.as_str() {
         "http" => "HTTP",
         "https" => "HTTPS",
-        "socks" | "socks5" | "socks5h" => "SOCKS5",
+        "socks" | "socks5" => "SOCKS5",
+        "socks5h" => "SOCKS5H",
         "socks4" => "SOCKS4",
+        "socks4a" => "SOCKS4A",
         _ => "",
     };
     Some(
@@ -149,7 +151,9 @@ fn scheme(kind: &str) -> io::Result<&'static str> {
         "HTTP" | "" => Ok("http"),
         "HTTPS" => Ok("https"),
         "SOCKS4" => Ok("socks4"),
+        "SOCKS4A" => Ok("socks4a"),
         "SOCKS5" => Ok("socks5"),
+        "SOCKS5H" => Ok("socks5h"),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(

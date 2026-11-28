@@ -18,6 +18,9 @@ impl Drop for Scratch {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+#[path = "theme_tests.rs"]
+mod theme_tests;
+
 fn key() -> SigningKey {
     SigningKey::from_bytes(&[7; 32])
 }
@@ -432,7 +435,7 @@ fn accepted_check_clears_the_previous_offer_before_a_gated_worker_can_run(
     let checking = service.channel_view(channels::Channel::All)?;
     assert_eq!(checking["state"], "checking");
     assert!(checking["offerId"].is_null());
-    assert_eq!(checking["app"]["update_available"], false);
+    assert!(checking["app"]["update_available"].is_null());
     assert!(service.status().offer.is_none());
     assert!(service.status().can_cancel);
     let error = service.start_check(|_| Ok(())).unwrap_err();
@@ -441,7 +444,10 @@ fn accepted_check_clears_the_previous_offer_before_a_gated_worker_can_run(
 
     release.send(())?;
     service.shutdown();
-    assert_eq!(service.status().state, "error");
+    assert_eq!(service.status().state, "failed_check");
+    let report = service.channel_view(channels::Channel::All)?;
+    assert_eq!(report["state"], "failed_check");
+    assert!(report["app"]["update_available"].is_null());
     assert!(!service.status().can_cancel);
     assert!(service.state.lock().unwrap().offer.is_none());
 

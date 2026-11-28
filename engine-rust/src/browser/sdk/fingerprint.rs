@@ -433,6 +433,17 @@ impl Model {
         Ok(result)
     }
     pub fn generate(&self, conditions: &BTreeMap<String, String>) -> io::Result<Value> {
+        let mut bytes = [0; 8];
+        getrandom::fill(&mut bytes)
+            .map_err(|_| io::Error::other("Fingerprint entropy unavailable"))?;
+        self.generate_seeded(conditions, u64::from_le_bytes(bytes))
+    }
+
+    pub fn generate_seeded(
+        &self,
+        conditions: &BTreeMap<String, String>,
+        mut seed: u64,
+    ) -> io::Result<Value> {
         let mut evidence = self.evidence(conditions)?;
         let mut selected = Vec::new();
         for index in 0..self.nodes.len() {
@@ -452,10 +463,11 @@ impl Model {
                     }
                 }
             }
-            let mut random = [0u8; 8];
-            getrandom::fill(&mut random)
-                .map_err(|_| io::Error::other("Fingerprint entropy unavailable"))?;
-            let anchor = (u64::from_le_bytes(random) >> 11) as f64 / (1u64 << 53) as f64;
+            // SplitMix64 supplies reproducible samples independent of RNG crate versions.
+            seed = seed.wrapping_add(0x9e3779b97f4a7c15);
+            let mixed = (seed ^ (seed >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+            let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d049bb133111eb);
+            let anchor = ((mixed ^ (mixed >> 31)) >> 11) as f64 / (1u64 << 53) as f64;
             let mut cumulative = 0.0;
             let mut selected_id = distribution.first().ok_or_else(bad)?.0;
             for (id, p) in distribution {

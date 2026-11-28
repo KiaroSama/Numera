@@ -1,5 +1,33 @@
+use crate::browser::options::disables_chromium_sandbox;
 use serde_json::{Map, Value};
 use std::io;
+
+pub(super) fn chromium_sandbox(options: &mut Map<String, Value>) -> io::Result<()> {
+    let mut sandbox = options
+        .get("chromiumSandbox")
+        .map_or(Some(true), Value::as_bool)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Chromium sandbox option must be boolean",
+            )
+        })?;
+    if let Some(args) = options.get_mut("args").and_then(Value::as_array_mut) {
+        let old_len = args.len();
+        args.retain(|arg| !arg.as_str().is_some_and(disables_chromium_sandbox));
+        if args.len() != old_len {
+            if options.get("chromiumSandbox") == Some(&Value::Bool(true)) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Conflicting Chromium sandbox options",
+                ));
+            }
+            sandbox = false;
+        }
+    }
+    options.insert("chromiumSandbox".into(), sandbox.into());
+    Ok(())
+}
 
 /// Preserve the native launch decision while translating Python-shaped wire
 /// keys to the vendor's language-independent driver protocol.
@@ -12,6 +40,15 @@ pub fn persistent(options: &Map<String, Value>) -> io::Result<Value> {
             "headless" | "channel" | "args" | "proxy" | "locale" | "screen" | "permissions"
             | "geolocation" | "viewport" => key,
             "ignore_default_args" => "ignoreDefaultArgs",
+            "chromium_sandbox" | "chromiumSandbox" => {
+                if !value.is_boolean() || result.contains_key("chromiumSandbox") {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "Expected one boolean Chromium sandbox option",
+                    ));
+                }
+                "chromiumSandbox"
+            }
             "user_agent" => "userAgent",
             "timezone_id" => "timezoneId",
             "is_mobile" => "isMobile",

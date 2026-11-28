@@ -15,7 +15,13 @@ fn ok(id: Value, result: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"result":result})
 }
 pub fn tool_result(outcome: Outcome) -> io::Result<Value> {
-    let error = outcome.exit != 0 && outcome.payload.get("hint").is_some();
+    let error = outcome.exit != 0
+        && (outcome.payload.get("hint").is_some()
+            || (outcome.payload.get("workflow_id").is_some()
+                && outcome.payload.get("outcome").is_some())
+            || (outcome.payload.get("job_id").is_some()
+                && outcome.payload.get("schema_version").is_some()
+                && outcome.payload.get("status").is_some()));
     Ok(
         json!({"content":[{"type":"text","text":source_text(&outcome.payload)?}],"isError":error,
         "structuredContent":if outcome.payload.is_object(){outcome.payload.clone()}else{json!({"result":outcome.payload})},"_meta":{"exitCode":outcome.exit}}),

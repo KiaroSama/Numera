@@ -1,19 +1,24 @@
 //! Detached command ownership stays in a supervisor, never in an exited CLI.
+#[path = "job_diagnostics.rs"]
+mod diagnostics;
+
 pub use crate::job_spawn::{SpawnFailure, SpawnOptions, retry_retained};
 use crate::{
     job_arguments,
-    jobs::{JobStore, child_argv},
+    jobs::{JobStore, JobSummary, child_argv},
     native_entry::now,
     ownership::{identity, recorded_tree, tree::OwnedTree},
     runtime_log::RuntimeLog,
     storage::{atomic::write_json, locks::DataLock, paths::safe_id},
 };
+pub(crate) use diagnostics::Redactor;
 use serde_json::{Value, json};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -197,14 +202,24 @@ pub fn run_internal(path: &Path) -> io::Result<i32> {
     let argument_key = std::env::var(job_arguments::KEY_ENV)
         .ok()
         .map(zeroize::Zeroizing::new);
-    let argv = job_arguments::open(
+    let input = job_arguments::open(
         &request,
         &id,
         &store.root,
         argument_key.as_deref().map(String::as_str),
     )?;
+    let password = std::env::var("NUMERA_PASSWORD")
+        .ok()
+        .map(zeroize::Zeroizing::new);
+    let redactor = Arc::new(Redactor::new(
+        &input.0,
+        password.as_deref().map(String::as_str),
+        argument_key.as_deref().map(String::as_str),
+    ));
+    drop(password);
     drop(argument_key);
-    if child_argv(&argv, &store.root) != argv {
+    let argv = &*input.0;
+    if child_argv(argv, &store.root).as_slice() != argv.as_slice() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Job arguments contain detach or password options",
@@ -248,15 +263,30 @@ pub fn run_internal(path: &Path) -> io::Result<i32> {
         .write(true)
         .create_new(true)
         .open(record.with_extension("log"))?;
+    let output = Arc::new(Mutex::new(output));
     let mut command = Command::new(executable);
+    let private = !request["argv"].as_array().is_some_and(|public| {
+        public
+            .iter()
+            .map(Value::as_str)
+            .eq(argv.iter().map(|argument| Some(argument.as_str())))
+    });
+    if private {
+        command
+            .env(job_arguments::STDIN_ENV, "1")
+            .stdin(Stdio::piped());
+    } else {
+        command
+            .args(argv)
+            .env_remove(job_arguments::STDIN_ENV)
+            .stdin(Stdio::null());
+    }
     command
-        .args(&argv)
         .env_remove("NUMERA_NATIVE_SUPERVISE")
         .env_remove("NUMERA_JOB_FILE")
         .env_remove(job_arguments::KEY_ENV)
-        .stdin(Stdio::null())
-        .stderr(Stdio::from(output.try_clone()?))
-        .stdout(Stdio::from(output));
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped());
     command
         .env("NUMERA_NATIVE_JOB_GATE", &record)
         .env("NUMERA_HELPER_UNITS", record.with_extension("units"))
@@ -276,15 +306,30 @@ pub fn run_internal(path: &Path) -> io::Result<i32> {
     };
     drop(startup_guard);
     let result = (|| -> io::Result<i32> {
+        let child = tree.child_mut();
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("Missing job stdout pipe"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| io::Error::other("Missing job stderr pipe"))?;
+        let stdout = diagnostics::capture(stdout, output.clone(), redactor.clone())?;
+        let stderr = diagnostics::capture(stderr, output, redactor)?;
         let actual = tree.record();
         crate::ownership::unit_report::record_at(&units, &actual, &attempt)?;
         let supervisor_pid = std::process::id();
         let supervisor_token = identity::started_at(supervisor_pid)?
             .ok_or_else(|| io::Error::other("Supervisor birth identity missing"))?;
-        let identity = json!({"id":id,"argv":request["argv"],"command":request["command"],"profile":request["profile"],
-        "pid":actual["pid"],"pidToken":actual["token"],"tree":actual["tree"],"verified":true,
-        "log":record.with_extension("log"),"started":request["started"],"units":units,
-        "supervisorPid":supervisor_pid,"supervisorToken":supervisor_token});
+        let mut identity = serde_json::to_value(JobSummary::from_launch(&id, &request, &record))
+            .map_err(io::Error::other)?;
+        identity["pid"] = actual["pid"].clone();
+        identity["pidToken"] = actual["token"].clone();
+        identity["tree"] = actual["tree"].clone();
+        identity["verified"] = true.into();
+        identity["supervisorPid"] = supervisor_pid.into();
+        identity["supervisorToken"] = supervisor_token.into();
         write_json(&record, &identity)?;
         remove(&record.with_extension("launch"))?;
         let parent_pid = std::env::var("NUMERA_JOB_PARENT_PID")
@@ -322,10 +367,24 @@ pub fn run_internal(path: &Path) -> io::Result<i32> {
         }
         remove(&record.with_extension("go"))?;
         remove(&record.with_extension("admitted"))?;
+        if private {
+            let stdin = tree
+                .child_mut()
+                .stdin
+                .take()
+                .ok_or_else(|| io::Error::other("Missing job execution pipe"))?;
+            input.write(stdin)?;
+        } else {
+            drop(input);
+        }
         let code = loop {
             if record.with_extension("cancel").exists() {
                 tree.settle(STARTUP)?;
-                break 1;
+                break if request["command"] == "workflow" {
+                    130
+                } else {
+                    1
+                };
             }
             if let Some(status) = tree.child_mut().try_wait()? {
                 tree.settle(STARTUP)?;
@@ -337,6 +396,19 @@ pub fn run_internal(path: &Path) -> io::Result<i32> {
             return Err(io::Error::other(
                 "Detached nested ownership transfers remain incomplete",
             ));
+        }
+        let drain_deadline = Instant::now() + STARTUP;
+        while !(stdout.is_finished() && stderr.is_finished()) && Instant::now() < drain_deadline {
+            thread::sleep(POLL);
+        }
+        for reader in [stdout, stderr] {
+            if !reader.is_finished() || !matches!(reader.join(), Ok(Ok(()))) {
+                log.event(
+                    "WARNING",
+                    "supervisor",
+                    "Job diagnostics could not be fully collected",
+                );
+            }
         }
         let lock = DataLock::for_file(&record)?;
         let _guard = lock.acquire(STARTUP)?;

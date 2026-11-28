@@ -4,7 +4,10 @@ use super::{
     request_body::ObjectBody,
 };
 use crate::{
-    conversion::{secret_intent, truth},
+    browser::{
+        options::backend_capability_report, provider::UnsupportedBackend, registry::OptionsFamily,
+    },
+    conversion::{secret_intent, to_engine, truth},
     storage::{archive_paths::random_hex, config::ConfigStore, paths::safe_id, repo::RepoError},
 };
 use axum::{
@@ -47,6 +50,13 @@ pub(super) fn check(record: &Value, merged: bool) -> Result<(), RepoError> {
     }
 }
 fn strip(record: &mut Map<String, Value>) -> Result<(), RepoError> {
+    for field in [
+        "capability_report",
+        "migration_status",
+        "cancellation_pending",
+    ] {
+        record.remove(field);
+    }
     profile_fields::strip_server_owned(record)
         .map_err(|error| RepoError::Io(io::Error::other(error)))?;
     Ok(())
@@ -72,6 +82,59 @@ pub(super) fn extensions(record: &mut Value, config: &ConfigStore) -> Result<(),
     }
     Ok(())
 }
+pub(super) fn backend_report(
+    record: &Value,
+    now: f64,
+) -> Result<Option<crate::browser::options::BackendCapabilityReport>, RepoError> {
+    let mut profile = to_engine(record, now)
+        .map_err(|error| RepoError::UnconvertibleProfile(error.to_string()))?;
+    if OptionsFamily::builtin(&profile.engine).is_none() {
+        return Ok(None);
+    }
+    if profile.engine == "camoufox"
+        && let Some(requested) = record["os"].as_str().filter(|os| !os.is_empty())
+        && !matches!(
+            requested,
+            "Windows" | "windows" | "macOS" | "Linux" | "Android" | "iOS"
+        )
+    {
+        // The dashboard converter otherwise substitutes Windows for unknown labels.
+        profile.fingerprint.os = requested.into();
+    }
+    Ok(Some(backend_capability_report(&profile, &profile.engine)?))
+}
+
+fn check_backend(record: &Value, now: f64) -> Result<(), RepoError> {
+    if let Some(report) = backend_report(record, now)?
+        && !report.compatible
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, UnsupportedBackend(report)).into());
+    }
+    Ok(())
+}
+
+pub(super) fn incompatible(report: &crate::browser::options::BackendCapabilityReport) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({
+            "detail": "Camoufox requires a Windows, macOS, or Linux desktop profile",
+            "capability_report": report,
+        })),
+    )
+        .into_response()
+}
+
+fn write_error(error: RepoError) -> Response {
+    if let RepoError::Io(ref error) = error
+        && let Some(unsupported) = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<UnsupportedBackend>())
+    {
+        return incompatible(&unsupported.0);
+    }
+    profile_errors::storage(error)
+}
+
 fn create_record(state: &Profiles, mut body: Map<String, Value>) -> Result<Value, RepoError> {
     let chose = body.get("engine").is_some_and(truth);
     let config = ConfigStore::new(state.root.clone());
@@ -82,6 +145,7 @@ fn create_record(state: &Profiles, mut body: Map<String, Value>) -> Result<Value
     let time = now()?;
     let mut profile = profile_fields::complete(body, &random_hex(6)?, Some(&default), time)
         .map_err(RepoError::UnconvertibleProfile)?;
+    check_backend(&profile, time)?;
     extensions(&mut profile, &config)?;
     let changes = if chose {
         Map::from_iter([("default_engine".into(), profile["engine"].clone())])
@@ -123,6 +187,7 @@ fn update_record(
             check(&merged, true)?;
             let merged = profile_fields::complete(merged, id, None, time)
                 .map_err(RepoError::UnconvertibleProfile)?;
+            check_backend(&merged, time)?;
             let changes = if truth(&asked) && asked != previous_engine {
                 Map::from_iter([("default_engine".into(), merged["engine"].clone())])
             } else {
@@ -144,7 +209,7 @@ pub(super) async fn create(
 ) -> Response {
     match super::admission::blocking(move || create_record(&state, body)).await {
         Ok(Ok(profile)) => Json(profile).into_response(),
-        Ok(Err(error)) => profile_errors::storage(error),
+        Ok(Err(error)) => write_error(error),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response(),
     }
 }
@@ -156,7 +221,7 @@ pub(super) async fn update(
     match super::admission::blocking(move || update_record(&state, &id, body)).await {
         Ok(Ok(Some(profile))) => Json(profile).into_response(),
         Ok(Ok(None)) => profile_errors::detail(StatusCode::NOT_FOUND, "profile not found"),
-        Ok(Err(error)) => profile_errors::storage(error),
+        Ok(Err(error)) => write_error(error),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response(),
     }
 }

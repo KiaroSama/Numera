@@ -80,6 +80,15 @@ fn open_selected(
             ))
         })?;
     let backend = family.options_backend();
+    let cancelled = |error: io::Error| StartupFailed {
+        kind: "cancelled".into(),
+        message: error.to_string(),
+    };
+    session.check_startup_cancelled().map_err(cancelled)?;
+    options::validate_backend(&profile, backend).map_err(|error| StartupFailed {
+        kind: "incompatible".into(),
+        message: error.to_string(),
+    })?;
     let profile = if backend == "camoufox" {
         profile
     } else {
@@ -171,6 +180,7 @@ fn open_selected(
     } else {
         None
     };
+    session.check_startup_cancelled().map_err(cancelled)?;
     let mut adapter =
         Adapter::spawn_admitted(session, command, Duration::from_secs(10)).map_err(failure)?;
     if let Some(relay) = relay {

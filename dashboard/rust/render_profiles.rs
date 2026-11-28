@@ -30,7 +30,19 @@ pub fn profiles(a: &App) -> String {
                 a.busy,
             ));
         }
-        if a.live() {
+        if let Some(cancelling) = a.fleet_stop {
+            o.push_str(&button(
+                "fleet-stop-cancel",
+                "",
+                if cancelling {
+                    "Waiting for current batch"
+                } else {
+                    "Cancel remaining stops"
+                },
+                "ps-btn ghost sm",
+                cancelling,
+            ));
+        } else if a.live() {
             o.push_str(&button(
                 "fleet-stop",
                 "",
@@ -40,6 +52,15 @@ pub fn profiles(a: &App) -> String {
             ));
         }
         o.push_str("</div>");
+    }
+    if !a.fleet_stop_failures.is_empty() {
+        o.push_str(
+            r#"<div class="ps-parity" role="status"><h2>Windows not confirmed stopped</h2><ul>"#,
+        );
+        for (id, error) in &a.fleet_stop_failures {
+            let _ = write!(o, "<li>{}: {}</li>", escape(id), escape(error));
+        }
+        o.push_str("</ul></div>");
     }
     let active_filters = a.filters.values().filter(|value| !value.is_empty()).count();
     let filter_label = if active_filters == 0 {

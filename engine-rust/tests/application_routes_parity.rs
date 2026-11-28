@@ -115,7 +115,7 @@ fn documentation_routes_match_source_without_sdk_or_api_unlock()
             );
             let bytes = tokio::time::timeout(
                 Duration::from_secs(5),
-                to_bytes(response.into_body(), 65536),
+                to_bytes(response.into_body(), 128 * 1024),
             )
             .await??;
             let text = std::str::from_utf8(&bytes)?;

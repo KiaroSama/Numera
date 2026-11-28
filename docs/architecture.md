@@ -1,6 +1,6 @@
 # Architecture
 
-Numera Browser 0.37.0 implements its manager, browser preparation, dashboard,
+Numera Browser 0.38.0 implements its manager, browser preparation, dashboard,
 desktop shell and build tools in Rust. Tauri hosts the Rust/WASM dashboard in the
 OS WebView. A full server package serves that dashboard over HTTP; a CLI-only
 archive has no dashboard assets.
@@ -22,7 +22,7 @@ explicit consent for downloads. [Browser profiles](https://support.gologin.com/e
 | Numera Browser and its `numera-engine` service | Store profile settings and select a backend. Own each session from admission through shutdown. Manage browser resources and compatible update offers. |
 | `numera-browser-runtime` | Worker launched by the manager. Translate admitted settings to the selected SDK, report readiness, and close the owned browser and driver. |
 | Browser executable | Render pages, execute web code and use the persistent directory assigned to that profile. Current builds use compatible third-party Chromium and Firefox binaries. |
-| Numera Core Browser | Planned browser executable with its own source, build and version. The manager can integrate a future release through a compatible adapter with verified resources, an assigned profile directory, and readiness and shutdown checks. |
+| Numera Core Browser | Separate provider boundary (`numera_core_v2`, NCB-2 major 2). The manager reports `missing`, `incompatible` or `installed`; no Core executable ships with this release. A selected Core provider never falls back to legacy preparation. |
 
 The `numera-core` Cargo package in this repository provides the manager's shared
 Rust library for the CLI, service and worker.
@@ -41,6 +41,7 @@ Rust library for the CLI, service and worker.
 | `browser-page-rust/` | Rust browser-realm identity and probes, with checked compiler-generated runtime assets. |
 | `engine-rust/src/ownership/` | Process-tree ownership, readiness, output capture, claims and cleanup evidence. |
 | `engine-rust/src/network/` | Proxy checks, extension acquisition, diagnostics and bounded network transports. |
+| `engine-rust/src/integrations/` | Optional Scrapling worker supervision, bounded extraction and independent runtime updates. |
 | `dashboard/` | Rust components and state compiled to WASM, plus native and real-browser tests. |
 | `desktop/src-tauri/` | Window, owned engine lifecycle, signed-update verification and activation. |
 | `tools/xtask/` | Rust CI, vendor provisioning, artifact receipts, packaging and release validation. |
@@ -63,7 +64,15 @@ Client Hints after `Accept-CH`; Safari identities suppress Chromium hints.
 Camoufox uses its own Firefox identity, Bayesian model, locale/GeoIP preparation,
 WebGL data and packaged font capabilities. Cloak retains its vendor license,
 exclusive seed and backend-specific launch policy. A configured driver alone
-never establishes that the corresponding browser is installed.
+never establishes that the corresponding browser is installed. Camoufox rejects
+Android and mobile profiles rather than substituting a desktop OS. Encapsulated
+identity metadata persists per profile across launches and can be regenerated
+explicitly for a stopped profile.
+
+An `https://` upstream proxy requires TLS with certificate and hostname checks
+before the relay sends `CONNECT` or proxy credentials. `NUMERA_HTTPS_PROXY_CA_PEM`
+adds an optional private proxy CA bundle. A TLS failure does not fall back to
+plaintext or a direct connection.
 
 The application and worker exchange bounded, versioned JSON frames. Navigation,
 routes, cookies, mouse input and evaluation retain their typed semantics. BigInt
@@ -88,7 +97,22 @@ and WASM compilation remain blocked. The SDK's 1 MiB frame limit is unchanged.
 Minimal platform bindings connect the Rust components to their WebViews. The
 Tauri updater's initialization binding publishes its endpoint/token only to the
 expected top-level origin; updater authorization, requests and state are Rust.
-That scope guard remains at the native/WebView boundary.
+The dashboard sends its saved or changed theme through that authenticated,
+origin-pinned loopback bridge. Tauri applies the choice to the native Windows
+titlebar without enabling global Tauri IPC.
+
+## Extraction and product workflows
+
+The Rust manager supervises the optional Scrapling process separately from the
+browser driver. Page extraction uses bounded HTML from a running profile and
+checks the requested origin. The independent updater pins a runtime for each
+extraction, verifies a candidate before activation and retains a known-good
+version for recovery.
+
+Saved product workflows are versioned. Run history records the aggregate outcome
+and per-profile results, without storing extracted page content in the run
+history. The dashboard can request cancellation while a background extraction
+run is active.
 
 ## Ownership and shutdown
 

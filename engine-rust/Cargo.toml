@@ -1,6 +1,6 @@
 [package]
 name = "numera-core"
-version = "0.37.0"
+version = "0.38.0"
 edition = "2024"
 rust-version = "1.100.0"
 description = "Parity-gated Numera Browser application core"
@@ -121,6 +121,11 @@ tower-http = { version = "0.7.1", default-features = false, features = ["fs"] }
 percent-encoding = "2.3.2"
 regex = "=1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "socks"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rustls-pki-types = "=1.16.0"
+webpki-roots = "=1.0.12"
+rustls-native-certs = "=0.8.5"
 hickory-resolver = { version = "0.26.3", default-features = false, features = ["system-config", "tokio"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order", "arbitrary_precision"] }

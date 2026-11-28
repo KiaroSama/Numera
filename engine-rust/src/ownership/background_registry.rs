@@ -79,18 +79,20 @@ impl Registry {
         stop: impl FnOnce(&mut Owner) -> io::Result<Option<i32>>,
     ) -> Result<bool, StartupFailed> {
         if let Err(error) = result {
-            let mut entries = self.entries.lock().map_err(|_| StartupFailed {
+            let unsettled = |error: io::Error| StartupFailed {
                 kind: "unsettled".into(),
-                message: poisoned().to_string(),
-            })?;
-            if let Some(entry) = entries.get_mut(id) {
+                message: error.to_string(),
+            };
+            if let Some(entry) = self.entry(id).map_err(unsettled)? {
+                let mut entry = entry.lock().map_err(|_| unsettled(poisoned()))?;
+                entry.settling = true;
                 if let Err(cleanup) = stop(&mut entry.owner) {
                     return Err(StartupFailed {
                         kind: "unsettled".into(),
                         message: format!("{error}; cleanup failed: {cleanup}"),
                     });
                 }
-                entries.remove(id);
+                self.remove_entry(id).map_err(unsettled)?;
             }
             return Err(error);
         }
@@ -115,7 +117,7 @@ impl Registry {
                 "Background browser kind is invalid",
             )));
         }
-        let (session, profile) = admission::current(
+        let (mut session, profile) = admission::current(
             &self.root,
             id,
             requested_name,
@@ -123,20 +125,29 @@ impl Registry {
             self.password.as_deref(),
             now().map_err(failure)?,
         )?;
-        let mut adapter = activate(session, profile)?;
+        let start = self.begin_start(id).map_err(failure)?;
+        start.bind(&mut session);
+        let mut adapter = activate(session, profile).map_err(|error| start.failure(error))?;
         if !adapter.belongs_to(&self.root, id, &self.host) {
             adapter.finish(Duration::from_secs(5)).map_err(failure)?;
             return Err(failure(io::Error::other(
                 "Browser adapter belongs to another session",
             )));
         }
-        let closed = self.closed.lock().map_err(|_| failure(poisoned()))?;
-        let mut entries = self.entries.lock().map_err(|_| failure(poisoned()))?;
-        if entries.contains_key(id) {
-            adapter.finish(Duration::from_secs(5)).map_err(failure)?;
-            return Err(failure(io::Error::other(
-                "Registry already owns this profile",
-            )));
+        if start.cancelled() {
+            return self
+                .publish_start(
+                    id,
+                    &start,
+                    Entry {
+                        owner: Owner::Browser(adapter),
+                        kind,
+                        schedule,
+                        details: None,
+                        settling: false,
+                    },
+                )
+                .map(|()| true);
         }
         let mut pending = Some(adapter);
         let owner = match Background::start(&mut pending, operation) {
@@ -145,13 +156,14 @@ impl Registry {
                 if let Some(mut adapter) = pending
                     && let Err(cleanup) = adapter.close(Duration::from_secs(5))
                 {
-                    entries.insert(
-                        id.into(),
+                    self.insert_entry(
+                        id,
                         Entry {
                             owner: Owner::Browser(adapter),
                             kind,
                             schedule,
                             details: None,
+                            settling: true,
                         },
                     );
                     return Err(failure(io::Error::other(format!(
@@ -161,25 +173,17 @@ impl Registry {
                 return Err(failure(error));
             }
         };
-        entries.insert(
-            id.into(),
+        self.publish_start(
+            id,
+            &start,
             Entry {
                 owner: Owner::Background(owner),
                 kind,
                 schedule,
                 details: None,
+                settling: false,
             },
-        );
-        if *closed {
-            let entry = entries
-                .get_mut(id)
-                .ok_or_else(|| failure(io::Error::other("Background owner disappeared")))?;
-            entry.owner.stop(Duration::from_secs(5)).map_err(failure)?;
-            entries.remove(id);
-            return Err(failure(io::Error::other(
-                "Session registry is shutting down",
-            )));
-        }
+        )?;
         Ok(true)
     }
 }

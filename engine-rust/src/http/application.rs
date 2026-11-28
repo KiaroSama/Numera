@@ -197,6 +197,7 @@ pub async fn router_with_recovery(
         ))
         .merge(super::cookie_routes::routes(profiles.clone()))
         .merge(super::automation_routes::routes(profiles.clone()))
+        .merge(super::extraction_routes::routes(profiles.clone()))
         .merge(super::workflow_routes::routes(profiles))
         .merge(token_routes::routes(root.clone(), environment))
         .merge(folder_routes::routes(root.clone()))

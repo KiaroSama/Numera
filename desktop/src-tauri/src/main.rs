@@ -123,7 +123,25 @@ fn main() {
                         token.clone(),
                         Arc::new(move || application.exit(0)),
                     )?;
-                    let bridge = Bridge::start(service, port, update_listener)?;
+                    let theme_app = handle.clone();
+                    let bridge = Bridge::start_with_theme(
+                        service,
+                        port,
+                        update_listener,
+                        Some(Arc::new(move |requested| {
+                            let theme = if requested == "light" {
+                                tauri::Theme::Light
+                            } else {
+                                tauri::Theme::Dark
+                            };
+                            let app = theme_app.clone();
+                            let _ = theme_app.run_on_main_thread(move || {
+                                if let Some(window) = app.get_webview_window("main") {
+                                    let _ = window.set_theme(Some(theme));
+                                }
+                            });
+                        })),
+                    )?;
                     app.manage(DesktopUpdates(Mutex::new(Some(bridge))));
                     std::thread::spawn(move || match lifecycle::wait_healthy(&handle, port) {
                         Ok(()) => match updates::worker::recovery_ready(&root, port, &token) {

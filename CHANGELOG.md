@@ -4,6 +4,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-11-28
+
+- Sync the native Windows titlebar with the dashboard theme. Stop selected windows in cancellable batches and report each failure.
+- Verify TLS to HTTPS upstream proxies before sending proxy credentials. Reject unsupported Camoufox mobile settings and retain effective identity metadata across launches.
+- Distinguish failed and incompatible signed-update checks from a current installation. Preserve workflow outcomes, including partial completion, cancellation and unknown results.
+- Add the optional Scrapling extraction worker and its independent updater. Save extraction workflows and show persisted run history in the dashboard.
+- Report the NCB-2 provider's actual state without bundling a Numera Core Browser executable or falling back to a legacy backend.
+
 ## [0.37.0] - 2026-11-26
 
 - Build MSI, AppImage, DEB and portable desktop packages on the matching 64-bit

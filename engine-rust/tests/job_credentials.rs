@@ -19,9 +19,6 @@ use std::{
     time::{Duration, Instant},
 };
 mod common;
-#[cfg(feature = "test-support")]
-#[path = "common/ownership_fixture.rs"]
-mod ownership_fixture;
 
 const OLD: &str = "synthetic-detached-old-master";
 const NEW: &str = "synthetic-detached-new-master";
@@ -172,71 +169,92 @@ fn detached_request_with_tampered_arguments_refuses_before_child_spawn()
     rejected_handoff(Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="))
 }
 
-#[cfg(feature = "test-support")]
 #[test]
-fn detached_arguments_preserve_execution_without_inheriting_the_handoff_key()
+fn detached_proxy_credentials_reach_execution_but_not_diagnostics()
 -> Result<(), Box<dyn std::error::Error>> {
-    let temporary = common::TempDirectory::new("detached-private-arguments")?;
-    let store = numera_core::jobs::JobStore::new(temporary.path().into());
-    let observation = temporary.path().join("child-environment.json");
-    let executable = ownership_fixture::binary()?;
-    let argv = vec![
-        "job-environment".into(),
-        observation.to_string_lossy().into_owned(),
-        "--pass".into(),
-        "synthetic-private-child-argument".into(),
-    ];
-    let record = store.spawn_detached(numera_core::jobs::SpawnOptions {
-        executable: &executable,
-        argv: &argv,
-        command: "fixture",
-        profile: None,
-        password: None,
-    })?;
-    let id = record["id"].as_str().ok_or("Detached job ID missing")?;
-    struct Detached<'a> {
-        store: &'a JobStore,
-        id: String,
-    }
-    impl Drop for Detached<'_> {
-        fn drop(&mut self) {
-            if let Ok(timestamp) = now() {
-                let _ = self.store.stop(&self.id, "fixture-host", timestamp);
+    use numera_core::storage::pool::ProxyPool;
+    const USER: &str = "synthetic-detached-proxy-username";
+    const PASS: &str = "synthetic-detached-proxy-password";
+    const FAILED: &str = "synthetic-detached-failed-value";
+    let executable = Path::new(env!("CARGO_BIN_EXE_numera-engine"));
+    for password in [None, Some(OLD)] {
+        let temporary = common::TempDirectory::new("job-proxy-credentials")?;
+        let root = temporary.path();
+        ProfileRepo::open(root.into(), None, None)?;
+        if let Some(password) = password {
+            vault::transaction::enable(root, password)?;
+        }
+        let pool = ProxyPool::new(root.into(), password.map(str::to_owned));
+        let rows = pool.add_many(vec![
+            json!({"type":"HTTPS","host":"proxy.example.test","port":443}),
+        ])?;
+        let proxy_id = rows[0]["id"].as_str().ok_or("Proxy ID missing")?;
+        let store = JobStore::new(root.into());
+        for (profile, secret, expected_exit) in [(proxy_id, PASS, 0), ("missing", FAILED, 1)] {
+            let argv = [
+                "pool", "edit", profile, "--user", USER, "--pass", secret, "--json",
+            ]
+            .map(String::from);
+            let handle = store.spawn_detached(SpawnOptions {
+                executable,
+                argv: &argv,
+                command: "pool",
+                profile: None,
+                password,
+            })?;
+            let id = handle["id"].as_str().ok_or("Detached job ID missing")?;
+            let result = finish(&store, id)?;
+            assert_eq!(result["exit"], expected_exit);
+            assert!(
+                !store.tail(&result, 30)?.is_empty(),
+                "child emitted no captured diagnostics"
+            );
+            for args in [
+                vec!["jobs", "show", id, "--json"],
+                vec!["jobs", "list", "--json"],
+            ] {
+                let view = capture::run(
+                    Command::new(executable)
+                        .arg("--data-dir")
+                        .arg(root)
+                        .args(args),
+                    Limits {
+                        wall: Duration::from_secs(10),
+                        idle: Duration::from_secs(10),
+                        bytes: 256 * 1024,
+                        cleanup: Duration::from_secs(3),
+                    },
+                )?;
+                assert_eq!(view.exit, 0);
+                let json: Value = serde_json::from_slice(&view.stdout)?;
+                assert!(json.is_object());
+                assert_no_job_secrets(&view.stdout, &[USER, PASS, OLD, FAILED]);
+                assert_no_job_secrets(&view.stderr, &[USER, PASS, OLD, FAILED]);
             }
         }
-    }
-    let owner = Detached {
-        store: &store,
-        id: id.into(),
-    };
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let outcome = store.get(id, now()?)?.ok_or("Detached job disappeared")?;
-        if outcome["running"] == false {
-            assert_eq!(outcome["exit"], 0);
-            break;
+        let stored = pool.get(proxy_id)?.ok_or("Edited proxy missing")?;
+        assert!(
+            stored["user"] == USER && stored["pass"] == PASS,
+            "execution did not receive the original credentials"
+        );
+        for entry in fs::read_dir(root.join("jobs"))? {
+            let path = entry?.path();
+            if path.is_file() {
+                assert_no_job_secrets(&fs::read(path)?, &[USER, PASS, OLD, FAILED]);
+            }
         }
-        if Instant::now() >= deadline {
-            return Err("Detached argument fixture exceeded its deadline".into());
-        }
-        thread::sleep(Duration::from_millis(10));
+        temporary.cleanup()?;
     }
-    let observed: Value = serde_json::from_slice(&fs::read(&observation)?)?;
-    assert_eq!(observed["argument_key"], false);
-    assert_eq!(observed["arguments_preserved"], true);
-    for entry in fs::read_dir(temporary.path().join("jobs"))? {
-        let path = entry?.path();
-        if path.is_file() {
-            let bytes = fs::read(path)?;
-            assert!(
-                !bytes
-                    .windows("synthetic-private-child-argument".len())
-                    .any(|window| { window == b"synthetic-private-child-argument" }),
-                "A private child argument entered a public job artifact"
-            );
-        }
-    }
-    drop(owner);
-    temporary.cleanup()?;
     Ok(())
+}
+
+fn assert_no_job_secrets(bytes: &[u8], secrets: &[&str]) {
+    for secret in secrets {
+        assert!(
+            !bytes
+                .windows(secret.len())
+                .any(|window| window == secret.as_bytes()),
+            "A detached diagnostic retained a secret"
+        );
+    }
 }

@@ -65,6 +65,96 @@ async fn readiness_and_stop_are_scoped_to_the_clicked_or_selected_profile() {
         && c.body == json!({"profile_ids":["alpha"],"url":null,"action":"stop"})));
 }
 
+fn running_fleet(total: usize) -> Engine {
+    let mut engine = Engine::default();
+    engine.profiles = (0..=total)
+        .map(|i| {
+            let mut profile = engine.profiles[0].clone();
+            profile["id"] = json!(format!("fleet-{i:02}"));
+            profile["status"] = json!("running");
+            profile
+        })
+        .collect();
+    engine
+}
+
+#[wasm_bindgen_test]
+async fn five_selected_windows_stop_in_batches_of_four_and_one() {
+    let h = mount(running_fleet(5), false).await;
+    change(|a| a.selected = (0..5).map(|i| format!("fleet-{i:02}")).collect());
+    draw();
+    click("[data-action=fleet-stop]").await;
+    until(|| visible().contains("Stopped 5 of 5")).await;
+    let e = h.engine.borrow();
+    assert_eq!(
+        e.calls
+            .iter()
+            .filter(|c| c.path == "/api/fleet/sync")
+            .map(|c| strings(&c.body["profile_ids"]).len())
+            .collect::<Vec<_>>(),
+        [4, 1]
+    );
+    assert_eq!(e.profiles[5]["status"], "running");
+}
+
+#[wasm_bindgen_test]
+async fn nine_selected_windows_preserve_batch_two_failure_and_continue() {
+    let mut e = running_fleet(9);
+    e.fleet_refused = "fleet-05".into();
+    let h = mount(e, false).await;
+    change(|a| a.selected = (0..9).map(|i| format!("fleet-{i:02}")).collect());
+    draw();
+    click("[data-action=fleet-stop]").await;
+    until(|| visible().contains("Stopped 8 of 9")).await;
+    let e = h.engine.borrow();
+    assert_eq!(
+        e.calls
+            .iter()
+            .filter(|c| c.path == "/api/fleet/sync")
+            .map(|c| strings(&c.body["profile_ids"]).len())
+            .collect::<Vec<_>>(),
+        [4, 4, 1]
+    );
+    assert_eq!(snapshot().selected, BTreeSet::from(["fleet-05".into()]));
+    assert!(visible().contains("Fixture stop refusal"));
+    assert_eq!(e.profiles[5]["status"], "running");
+    assert_eq!(e.profiles[9]["status"], "running");
+}
+
+#[wasm_bindgen_test]
+async fn cancellation_waits_for_the_in_flight_batch_and_leaves_the_rest_selected() {
+    let h = mount(running_fleet(9), false).await;
+    h.engine.borrow_mut().hold = "/api/fleet/sync".into();
+    change(|a| a.selected = (0..9).map(|i| format!("fleet-{i:02}")).collect());
+    draw();
+    click("[data-action=fleet-stop]").await;
+    until(|| !h.engine.borrow().pending.is_empty()).await;
+    click("[data-action=fleet-stop-cancel]").await;
+    let (resolve, answer) = {
+        let mut engine = h.engine.borrow_mut();
+        let call = engine
+            .calls
+            .iter()
+            .find(|c| c.path == "/api/fleet/sync")
+            .unwrap()
+            .clone();
+        (engine.pending.remove(0), engine.answer(&call))
+    };
+    resolve.call1(&JsValue::NULL, &answer).unwrap();
+    until(|| visible().contains("5 not attempted")).await;
+    assert_eq!(
+        h.engine
+            .borrow()
+            .calls
+            .iter()
+            .filter(|c| c.path == "/api/fleet/sync")
+            .count(),
+        1
+    );
+    assert_eq!(snapshot().selected.len(), 5);
+    assert_eq!(h.engine.borrow().profiles[9]["status"], "running");
+}
+
 #[wasm_bindgen_test]
 async fn release_mutations_send_the_shell_approval_and_apply_requires_review() {
     let h = mount(Engine::default(), true).await;

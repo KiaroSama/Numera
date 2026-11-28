@@ -34,6 +34,8 @@ pub fn timezone(p: &Value, zones: &[String], valid: bool) -> String {
 }
 pub fn editor_view(a: &App, ed: &Editor) -> String {
     let p = &ed.draft;
+    let camoufox = camoufox_profile(p, a.default_engine());
+    let mobile = mobile_profile(p);
     let issues = coherence(p);
     let score = 100usize.saturating_sub(issues.len() * 22);
     let coherence_class = if issues.is_empty() {
@@ -122,7 +124,15 @@ pub fn editor_view(a: &App, ed: &Editor) -> String {
                 "engine",
                 "Launch engine",
                 &p["engine"],
-                engine_opts("— engine default —"),
+                engine_opts("Engine default")
+                    .into_iter()
+                    .filter(|(id, _)| {
+                        !mobile
+                            || id == s(p, "engine")
+                            || (id != "camoufox"
+                                && !(id.is_empty() && a.default_engine() == "camoufox"))
+                    })
+                    .collect(),
                 false,
             ));
             o.push_str(&hint("Numera manages this profile; the engine renders it. Manage engines in the Engines tab."));
@@ -137,7 +147,7 @@ pub fn editor_view(a: &App, ed: &Editor) -> String {
                 "os",
                 "Operating system",
                 s(p, "os"),
-                &OS,
+                if camoufox { &OS[..3] } else { &OS },
             ) + &input(
                 "editor",
                 "browserVersion",
@@ -290,7 +300,7 @@ pub fn editor_view(a: &App, ed: &Editor) -> String {
                 LOCALES.map(|(v, _)| (v.into(), v.into())).to_vec(),
                 strings(&p["ipBased"]).contains(&"languages".into()),
             ));
-            let (zones, valid) = browser_zones(s(p, "timezone"));
+            let (zones, valid) = parity::browser_zones(s(p, "timezone"));
             o.push_str(&timezone(p, &zones, valid));
             o.push_str(&ip_switch(p, "geolocation"));
             o.push_str(&seg(
@@ -605,6 +615,9 @@ pub fn editor_view(a: &App, ed: &Editor) -> String {
         }
         _ => {}
     }
+    if matches!(ed.tab.as_str(), "general" | "fingerprint") {
+        o.push_str(&parity::profile_metadata(a, ed));
+    }
     o.push_str("</div>");
     o.push_str(&summary(p));
     o.push_str("</div>");
@@ -649,7 +662,7 @@ pub fn editor_view(a: &App, ed: &Editor) -> String {
             } else {
                 "Save changes"
             },
-            !ed.editable() || text(&p["name"]).is_empty()
+            !ed.editable() || text(&p["name"]).is_empty() || camoufox && mobile
         )
     );
     o
@@ -686,15 +699,4 @@ fn keep(p: &Value, key: &str, items: &[(&str, &str)]) -> String {
     }
     o.push_str("</div>");
     o
-}
-#[cfg(target_arch = "wasm32")]
-fn browser_zones(zone: &str) -> (Vec<String>, bool) {
-    crate::browser::timezones(zone)
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn browser_zones(zone: &str) -> (Vec<String>, bool) {
-    let mut zones = LOCALES.map(|(_, z)| z.to_string()).to_vec();
-    zones.extend(["Asia/Tehran".into(), "America/Los_Angeles".into()]);
-    let valid = zones.contains(&zone.to_string());
-    (zones, valid)
 }

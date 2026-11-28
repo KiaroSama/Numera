@@ -81,12 +81,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             thread::sleep(Duration::from_secs(30));
         }
         Some("rpc") => {
+            let pause = args.get(1).map(String::as_str);
+            let root = args.get(2).map(Path::new);
             for line in io::stdin().lock().lines() {
                 let request: serde_json::Value = serde_json::from_str(&line?)?;
-                let close = request["operation"] == "close";
+                let operation = request["operation"].as_str();
+                if let (Some(pause), Some(root)) = (pause, root)
+                    && operation == Some(pause)
+                {
+                    fs::write(root.join("adapter-paused"), b"paused")?;
+                    wait(&root.join("adapter-resume"))?;
+                }
+                let close = operation == Some("close");
+                let result = match operation {
+                    Some("close") => serde_json::json!({"closing":true}),
+                    Some("hello") if pause.is_some() => {
+                        serde_json::json!({"backends":{"playwright":{"installed":true}}})
+                    }
+                    _ => serde_json::json!({}),
+                };
                 println!(
                     "{}",
-                    serde_json::json!({"protocol":1,"id":request["id"],"ok":true,"result":if close{serde_json::json!({"closing":true})}else{serde_json::json!({})}})
+                    serde_json::json!({"protocol":1,"id":request["id"],"ok":true,"result":result})
                 );
                 io::stdout().flush()?;
                 if close {

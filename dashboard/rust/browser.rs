@@ -23,6 +23,7 @@ struct Runtime {
     controllers: Vec<AbortController>,
     update_sequence: u64,
     update_controller: Option<AbortController>,
+    theme_syncing: bool,
     timer_callbacks: Vec<Closure<dyn FnMut()>>,
     startup_error: Option<Closure<dyn FnMut(JsValue)>>,
     last_poll: f64,
@@ -132,6 +133,17 @@ pub async fn handle(act: &str, id: &str) -> Result<(), ApiError> {
             | "retry-view"
             | "mcp-check"
             | "schedule"
+            | "provider-refresh"
+            | "scrapling-refresh"
+            | "scrapling-check"
+            | "scrapling-apply"
+            | "scrapling-auto"
+            | "scrapling-extract"
+            | "workflow-refresh"
+            | "workflow-save"
+            | "workflow-run"
+            | "workflow-cancel"
+            | "identity-regenerate"
     );
     if managed {
         if snapshot().busy {
@@ -181,12 +193,16 @@ mod settings_actions;
 #[path = "browser_release.rs"]
 mod release;
 
+#[path = "browser_parity.rs"]
+mod parity;
+
 async fn handle_action(act: &str, id: &str) -> Result<(), ApiError> {
     if !alive() {
         return Ok(());
     }
     let a = snapshot();
     if !release::dispatch(act, id, &a).await?
+        && !parity::dispatch(act, id, &a).await?
         && !profile_actions::dispatch(act, id, &a).await?
         && !resource_actions::dispatch(act, id, &a).await?
         && !proxy_actions::dispatch(act, id, &a).await?

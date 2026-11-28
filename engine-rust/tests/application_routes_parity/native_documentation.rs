@@ -12,6 +12,20 @@ const PUBLIC: &[(&str, &[&str])] = &[
     ("/api/workflows", &["get", "post"]),
     ("/api/workflows/{id}", &["delete"]),
     ("/api/workflows/{id}/run", &["post"]),
+    ("/api/workflows/runs", &["get"]),
+    ("/api/workflows/runs/{run_id}/cancel", &["post"]),
+    ("/api/integrations/scrapling/status", &["get"]),
+    ("/api/integrations/scrapling/extract", &["post"]),
+    ("/api/integrations/scrapling/updates/check", &["post"]),
+    ("/api/integrations/scrapling/updates/apply", &["post"]),
+    ("/api/integrations/scrapling/updates/config", &["put"]),
+    ("/api/profiles/{id}/capabilities", &["get"]),
+    ("/api/profiles/{id}/effective-identity", &["get"]),
+    (
+        "/api/profiles/{id}/effective-identity/regenerate",
+        &["post"],
+    ),
+    ("/api/providers/numera-core-v2", &["get"]),
     ("/api/fleet/sync", &["post"]),
     ("/api/profiles/{id}/ip-check", &["get"]),
     ("/api/engines/cloak/acquisition", &["get", "post"]),
@@ -139,7 +153,7 @@ fn served_openapi_covers_native_routes_and_requires_the_reviewed_update_offer()
             }).collect();
         assert_eq!(actual, expected, "The native public route catalog changed without review");
         for (path, methods) in PUBLIC {
-            let concrete = path.replace("{id}", "fixture").replace("{action}", "snapshot");
+            let concrete = path.replace("{id}", "fixture").replace("{action}", "snapshot").replace("{run_id}", "fixture");
             // TRACE observes the router's actual method table without invoking
             // browser, acquisition, update or workflow mutation handlers.
             let response = tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(

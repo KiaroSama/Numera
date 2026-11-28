@@ -42,6 +42,11 @@ pub(super) async fn dispatch(act: &str, id: &str, a: &App) -> Result<bool, ApiEr
         }
         "export-cookies" => export_cookies(a, id).await?,
         "fleet-stop" => stop_windows(a).await?,
+        "fleet-stop-cancel" => change(|a| {
+            if a.fleet_stop.is_some() {
+                a.fleet_stop = Some(true);
+            }
+        }),
         "release-retry" => refresh_release_preferences().await,
         "release-preference" => {
             if !PREFERENCES.iter().any(|(key, _)| *key == id)
@@ -65,7 +70,10 @@ pub(super) async fn dispatch(act: &str, id: &str, a: &App) -> Result<bool, ApiEr
             draw();
             let status = request("GET", &format!("/api/updates/check?channel={id}"), None).await?;
             if status["channel"] != id
-                || (id != "browsers" && !status["app"]["update_available"].is_boolean())
+                || (id != "browsers"
+                    && !status["app"]["update_available"].is_boolean()
+                    && !(status["app"]["update_available"].is_null()
+                        && matches!(s(&status, "state"), "unavailable" | "failed_check")))
                 || (id != "app" && !status["browsers"].is_array())
             {
                 return Err(fail("The engine returned an invalid update report."));
@@ -202,25 +210,66 @@ async fn stop_windows(a: &App) -> Result<(), ApiError> {
         .iter()
         .filter(|p| p["status"] == "running")
         .map(|p| s(p, "id").to_owned())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect();
     if ids.is_empty() {
         return Err(fail("Select at least one running window."));
     }
-    let body = json!({"profile_ids":ids,"action":"stop","url":null});
-    let result = request("POST", "/api/fleet/sync", Some(body)).await?;
-    let results = list(&result["results"]);
-    let settled: Vec<_> = ids
-        .into_iter()
-        .map(|id| {
-            let result = results.iter().find(|row| row["profile_id"] == id);
-            let status = match result {
-                Some(row) if row["ok"] == true => Ok(()),
-                Some(row) if !s(row, "error").is_empty() => Err(s(row, "error").to_owned()),
-                _ => Err("The engine did not confirm the window stopped".into()),
+    change(|a| {
+        a.fleet_stop = Some(false);
+        a.fleet_stop_failures.clear();
+    });
+    draw();
+    let mut stopped = Vec::new();
+    let mut failures = Vec::new();
+    for batch in ids.chunks(4) {
+        if snapshot().fleet_stop != Some(false) {
+            break;
+        }
+        let body = json!({"profile_ids":batch,"action":"stop","url":null});
+        let result = request("POST", "/api/fleet/sync", Some(body)).await;
+        if !alive() {
+            return Ok(());
+        }
+        let rows = result
+            .as_ref()
+            .ok()
+            .and_then(|value| value["results"].as_array());
+        for id in batch {
+            let error = match &result {
+                Ok(_) => {
+                    match rows.and_then(|rows| rows.iter().find(|row| row["profile_id"] == *id)) {
+                        Some(row) if row["ok"] == true => {
+                            stopped.push(id.clone());
+                            continue;
+                        }
+                        Some(row) if !s(row, "error").is_empty() => s(row, "error").to_owned(),
+                        _ => "The engine did not confirm the window stopped".into(),
+                    }
+                }
+                Err(error) => error.message.clone(),
             };
-            (id, status)
-        })
-        .collect();
-    change(|a| a.bulk_result("Stopped", &settled, 0));
+            failures.push((id.clone(), error));
+        }
+    }
+    let not_attempted = ids.len() - stopped.len() - failures.len();
+    change(|a| {
+        a.fleet_stop = None;
+        for id in &stopped {
+            a.selected.remove(id);
+        }
+        a.say(
+            format!(
+                "Stopped {} of {} selected windows. {} failed; {not_attempted} not attempted.",
+                stopped.len(),
+                ids.len(),
+                failures.len()
+            ),
+            !failures.is_empty(),
+        );
+        a.fleet_stop_failures = failures;
+    });
+    draw();
     refresh().await
 }

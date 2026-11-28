@@ -152,7 +152,55 @@ const SURFACES: &[Surface] = &[
 ];
 
 fn tool_name(path: &str) -> String {
-    path.replace([' ', '-'], "_")
+    match path {
+        "engines status" => "engine_providers".into(),
+        "profiles capabilities <id>" => "profile_capabilities".into(),
+        "profiles identity show <id>" => "profile_effective_identity".into(),
+        "profiles identity regenerate <id>" => "regenerate_profile_identity".into(),
+        _ => path.replace([' ', '-'], "_"),
+    }
+}
+
+#[test]
+fn v038_api_entries_match_the_cli_and_mcp_catalog() -> Result<(), Box<dyn std::error::Error>> {
+    let api: Value = serde_json::from_str(include_str!(
+        "../src/http/documentation-assets/openapi-native.json"
+    ))?;
+    let cli = cli::registry();
+    let catalog = catalog()?;
+    let entries = api["paths"].as_object().ok_or("Missing native API paths")?;
+    let mut inspected = 0;
+    for path in entries.values() {
+        for operation in path.as_object().ok_or("Invalid path operation")?.values() {
+            let Some(command) = operation["x-cli-command"].as_str() else {
+                continue;
+            };
+            let tool = operation["x-mcp-tool"]
+                .as_str()
+                .ok_or("Missing MCP counterpart")?;
+            assert_eq!(tool, tool_name(command));
+            assert!(
+                command
+                    .split_ascii_whitespace()
+                    .take_while(|part| !part.starts_with('<'))
+                    .try_fold(&cli, |cmd, part| cmd.find_subcommand(part))
+                    .is_some(),
+                "Missing CLI command {command}"
+            );
+            assert!(
+                catalog
+                    .iter()
+                    .any(|item| item["name"] == tool && usable_schema(&item["inputSchema"])),
+                "Missing MCP tool {tool}"
+            );
+            assert!(
+                operation["responses"]["200"]["content"]["application/json"]["schema"].is_object()
+            );
+            inspected += 1;
+        }
+    }
+    assert_eq!(inspected, 14);
+    Ok(())
 }
 
 fn catalog() -> Result<Vec<Value>, Box<dyn std::error::Error>> {

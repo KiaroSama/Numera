@@ -3,9 +3,19 @@
 use numera_core::ownership::capture::{self, Limits};
 use serde_json::Value;
 use std::{path::Path, process::Command, time::Duration};
+#[path = "cli_update_regressions/bridge.rs"]
+mod bridge;
 mod common;
 
 fn run(root: &Path, args: &[&str]) -> Result<(i32, String), Box<dyn std::error::Error>> {
+    run_with_bridge(root, args, None)
+}
+
+fn run_with_bridge(
+    root: &Path,
+    args: &[&str],
+    bridge: Option<u16>,
+) -> Result<(i32, String), Box<dyn std::error::Error>> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_numera-engine"));
     command
         .arg("--data-dir")
@@ -16,7 +26,13 @@ fn run(root: &Path, args: &[&str]) -> Result<(i32, String), Box<dyn std::error::
         .env_remove("NUMERA_NATIVE_SUPERVISE")
         .env_remove("NUMERA_NATIVE_JOB_GATE")
         .env_remove("NUMERA_UPDATE_BRIDGE_PORT")
-        .env_remove("NUMERA_UPDATE_TOKEN");
+        .env_remove("NUMERA_UPDATE_TOKEN")
+        .env_remove("NUMERA_UPDATE_APPROVAL");
+    if let Some(port) = bridge {
+        command
+            .env("NUMERA_UPDATE_BRIDGE_PORT", port.to_string())
+            .env("NUMERA_UPDATE_TOKEN", "synthetic-cli-update-token");
+    }
     let result = capture::run(
         &mut command,
         Limits {
@@ -97,18 +113,19 @@ fn standalone_update_check_never_claims_a_remote_check_or_latest_version()
 fn update_activation_reaches_the_explicit_desktop_consent_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
     let temporary = common::TempDirectory::new("update-cli-apply")?;
-    let (exit, output) = run(
-        temporary.path(),
-        &["update", "apply", "--channel", "all", "--json"],
-    )?;
-    assert_eq!(exit, 1);
-    let value: Value = serde_json::from_str(&output)?;
-    assert!(
-        value["error"]
-            .as_str()
-            .is_some_and(|error| error.contains("desktop updater bridge"))
-    );
-    assert!(!output.contains("original application"));
+    for extra in [None, Some("--json")] {
+        let mut args = vec!["update", "apply", "--channel", "all"];
+        args.extend(extra);
+        let (exit, output) = run(temporary.path(), &args)?;
+        assert_eq!(exit, 1);
+        let value: Value = serde_json::from_str(&output)?;
+        assert!(
+            value["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("desktop updater bridge"))
+        );
+        assert!(!output.contains("original application"));
+    }
     assert!(!temporary.path().join("update-preferences.json").exists());
     temporary.cleanup()?;
     Ok(())

@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+pub type ThemeHandler = Arc<dyn Fn(&str) + Send + Sync>;
+
 pub struct Bridge {
     endpoint: String,
     token: String,
@@ -31,6 +33,15 @@ impl Bridge {
         engine_port: u16,
         listener: TcpListener,
     ) -> io::Result<Self> {
+        Self::start_with_theme(service, engine_port, listener, None)
+    }
+
+    pub fn start_with_theme(
+        service: Arc<Service>,
+        engine_port: u16,
+        listener: TcpListener,
+        theme_handler: Option<ThemeHandler>,
+    ) -> io::Result<Self> {
         let endpoint = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
         let origin = format!("http://127.0.0.1:{engine_port}");
         let token = files::nonce()?;
@@ -45,7 +56,13 @@ impl Bridge {
             while !ending.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((mut stream, address)) if address.ip().is_loopback() => {
-                        let _ = answer(&mut stream, &expected_origin, &expected_token, &service);
+                        let _ = answer(
+                            &mut stream,
+                            &expected_origin,
+                            &expected_token,
+                            &service,
+                            theme_handler.as_ref(),
+                        );
                     }
                     Ok(_) => {}
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
@@ -111,6 +128,7 @@ fn answer(
     origin: &str,
     token: &str,
     service: &Arc<Service>,
+    theme_handler: Option<&ThemeHandler>,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -182,10 +200,14 @@ fn answer(
         if method == "OPTIONS" {
             return response(stream, 204, Some(origin), &json!({}));
         }
-        if !seen
-            .get("authorization")
-            .is_some_and(|value| equal(value, &format!("Bearer {token}")))
-        {
+        let authorized = if route == "/theme" {
+            seen.get("x-numera-update-token")
+                .is_some_and(|value| equal(value, token))
+        } else {
+            seen.get("authorization")
+                .is_some_and(|value| equal(value, &format!("Bearer {token}")))
+        };
+        if !authorized {
             return response(
                 stream,
                 403,
@@ -213,6 +235,36 @@ fn answer(
             ));
         }
         bytes.extend_from_slice(&block[..count]);
+    }
+    if route == "/theme" {
+        if method != "POST" {
+            return response(
+                stream,
+                405,
+                Some(origin),
+                &json!({"error":"Use POST to set the theme"}),
+            );
+        }
+        let payload: Value =
+            serde_json::from_slice(&bytes[header_end..header_end + size]).unwrap_or(Value::Null);
+        let Some(theme @ ("dark" | "light")) = payload["theme"].as_str() else {
+            return response(
+                stream,
+                400,
+                Some(origin),
+                &json!({"error":"Theme must be dark or light"}),
+            );
+        };
+        let Some(handler) = theme_handler else {
+            return response(
+                stream,
+                503,
+                Some(origin),
+                &json!({"error":"Native theme control is unavailable"}),
+            );
+        };
+        handler(theme);
+        return response(stream, 200, Some(origin), &json!({"ok":true,"theme":theme}));
     }
     let payload: Value = if size == 0 {
         json!({})
@@ -322,8 +374,12 @@ fn response(
     origin: Option<&str>,
     value: &Value,
 ) -> io::Result<()> {
-    let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
-    let cors=origin.map(|origin|format!("Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: authorization, content-type\r\nVary: Origin\r\n")).unwrap_or_default();
+    let bytes = if status == 204 {
+        Vec::new()
+    } else {
+        serde_json::to_vec(value).map_err(io::Error::other)?
+    };
+    let cors=origin.map(|origin|format!("Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: authorization, content-type, x-numera-update-token\r\nVary: Origin\r\n")).unwrap_or_default();
     write!(stream,"HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n{cors}\r\n",if status<400{"OK"}else{"Refused"},bytes.len())?;
     stream.write_all(&bytes)?;
     stream.flush()

@@ -76,13 +76,36 @@ pub(super) fn commands() -> Vec<Command> {
     vec![
         group("page", "Inspect or interact with a local QA fixture", pages)
             .after_help("Use only a trusted local test fixture and a dedicated QA profile. A standalone action needs a URL; service sessions can reuse the QA tab.\nExample: numera-engine page snapshot --profile qa --url http://127.0.0.1:8080/form --json"),
-        group("workflow", "Save and run ordered local QA steps", vec![
+        group("workflow", "Save and run QA or scoped extraction workflows", vec![
             leaf("list", "List saved workflows"),
-            leaf("save", "Save a workflow from an inline JSON document").arg(option("workflow", "workflow", "JSON object with id, name and steps; start with a loopback navigation").required(true)),
-            leaf("delete", "Delete a saved workflow").arg(positional("id", "Workflow slug")),
+            leaf("save", "Save a versioned extraction or local QA workflow").arg(option("workflow", "workflow", "Workflow definition as a JSON object").required(true)),
+            leaf("delete", "Delete a saved QA workflow").arg(positional("id", "Workflow slug")),
             leaf("run", "Run a saved workflow and return a report for each profile")
-                .arg(positional("id", "Workflow slug")).arg(repeated("profile_ids", "profile", "Profile ID; repeat up to four times").required(true)),
+                .arg(positional("id", "Workflow slug")).arg(repeated("profile_ids", "profile", "Profile ID; repeat up to four times. Required for QA."))
+                .after_help("Exit codes: 0 succeeded, 1 failed, 3 partial, 4 outcome unknown, 130 cancelled."),
+            leaf("runs", "List saved extraction workflow runs"),
+            leaf("cancel", "Request cancellation of an extraction workflow run").arg(positional("run_id", "Run identifier")),
         ]).after_help("Example: numera-engine workflow run smoke --profile qa --json"),
+        group("scrapling", "Optional Scrapling extraction and independent updates", vec![
+            leaf("status", "Show Scrapling availability and update state"),
+            leaf("extract", "Extract authorized HTML without sending browser credentials")
+                .arg(option("profile_id", "profile", "Owned profile for a current-page snapshot"))
+                .arg(option("origin", "origin", "Authorized HTTP(S) origin").required(true))
+                .arg(option("url", "url", "Same-origin URL for isolated HTTP"))
+                .arg(option("mode", "mode", "Extraction mode").value_parser(["page_html", "page_snapshot", "http_isolated", "cdp_attach"]))
+                .arg(option("selector", "selector", "Single CSS selector"))
+                .arg(repeated("selectors", "select", "CSS selectors; repeat up to eight times"))
+                .arg(option("job_id", "job-id", "Optional portable request identifier"))
+                .arg(whole("schema_version", "schema-version", "Extraction protocol version"))
+                .arg(whole("max_bytes", "max-bytes", "Maximum HTML snapshot bytes"))
+                .arg(whole("deadline_ms", "deadline-ms", "Total deadline in milliseconds")),
+            group("update", "Check and activate the independent Scrapling runtime", vec![
+                leaf("check", "Check upstream metadata without downloading or installing a runtime"),
+                leaf("apply", "Install and test an isolated Scrapling runtime"),
+                leaf("config", "Read or change automatic Scrapling updates")
+                    .arg(option("auto_update", "auto-update", "Enable automatic updates (true or false)").value_parser(["true", "false"])),
+            ]),
+        ]),
         group("fleet", "Control owned QA windows through the running service", vec![
             leaf("sync", "Launch, stop, or navigate up to four profile windows")
                 .arg(option("action", "action", "Action to apply to each profile").value_parser(["launch", "stop", "navigate"]).required(true))
@@ -90,11 +113,19 @@ pub(super) fn commands() -> Vec<Command> {
                 .arg(option("url", "url", "Loopback fixture URL for navigation")),
         ]).after_help("Set NUMERA_API_URL and NUMERA_API_TOKEN for the running server.\nExample: numera-engine fleet sync --action launch --profile qa --json"),
         group("profile", "Inspect a single browser profile", vec![leaf("ip-check", "Check a profile's configured proxy exit and report local settings").arg(positional("id", "Profile ID"))]),
+        group("profiles", "Inspect profile capabilities and effective identity", vec![
+            leaf("capabilities", "Show the profile's effective backend capabilities").arg(positional("id", "Profile ID")),
+            group("identity", "Read or regenerate a Camoufox identity", vec![
+                leaf("show", "Show the stored Camoufox identity").arg(positional("id", "Profile ID")),
+                leaf("regenerate", "Request a new identity on the next Camoufox launch").arg(positional("id", "Profile ID")),
+            ]),
+        ]),
         group("update", "Check, configure, or apply signed app and browser core updates", vec![
             leaf("check", "Check installed app and browser core versions and signed update availability")
                 .arg(option("channel", "channel", "Update channel: app, browsers, or all").value_parser(["app", "browsers", "all"])),
             leaf("apply", "Request applying a verified signed update (requires desktop approval bridge)")
-                .arg(option("channel", "channel", "Update channel: app, browsers, or all").value_parser(["app", "browsers", "all"])),
+                .arg(option("channel", "channel", "Update channel: app, browsers, or all").value_parser(["app", "browsers", "all"]))
+                .arg(option("offer_id", "offer-id", "Exact reviewed signed update offer identifier")),
             leaf("config", "Read or update automatic update and old-version cleanup preferences")
                 .arg(option("app_auto_update", "app-auto-update", "Enable automatic app updates (true or false)").value_parser(["true", "false"]))
                 .arg(option("browser_core_auto_update", "browser-core-auto-update", "Enable automatic browser core updates (true or false)").value_parser(["true", "false"]))

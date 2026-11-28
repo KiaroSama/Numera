@@ -335,6 +335,16 @@ source_test!(
     {
         let mut p = profile();
         p.fingerprint = fp("android", 1);
-        assert_eq!(options(&p, "camoufox", true)["os"], "windows");
+        let error = browser::options::build(&p, "camoufox", "/owned/profile", true, &[], &[], None)
+            .expect_err("Camoufox must reject Android instead of substituting Windows");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        let report = browser::options::backend_capability_report(&p, "camoufox")
+            .expect("Camoufox capability report");
+        assert_eq!(report.requested_os, "android");
+        assert!(report.effective_os.is_none());
+        for backend in ["playwright", "patchright"] {
+            let native = options(&p, backend, true);
+            assert_eq!(native["is_mobile"], true, "{backend}");
+        }
     }
 );

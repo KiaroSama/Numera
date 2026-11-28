@@ -185,6 +185,7 @@ impl Server {
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
         let worker_sessions = sessions.clone();
+        let scrapling_root = options.root.clone();
         let (shutdown, signal) = oneshot::channel();
         let (ready, receive) = std::sync::mpsc::sync_channel(1);
         let worker = thread::Builder::new()
@@ -246,6 +247,18 @@ impl Server {
                             // resume without admitted work, scheduler writes or
                             // cleanup side effects until the ticket reopens it.
                             if admission.assert_open().is_ok() {
+                                if crate::integrations::scrapling_updates::auto_apply(
+                                    &scrapling_root,
+                                    || scheduler_stop.load(Ordering::Acquire),
+                                )
+                                .is_err()
+                                {
+                                    scheduler_log.event(
+                                        "WARNING",
+                                        "scrapling",
+                                        "Automatic runtime check did not complete",
+                                    );
+                                }
                                 if let Err(error) = scheduler.tick() {
                                     scheduler_log.message(
                                         "ERROR",

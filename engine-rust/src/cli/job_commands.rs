@@ -18,8 +18,13 @@ pub fn run(
         .get("jobs_command")
         .and_then(Value::as_str)
         .unwrap_or("");
+    let redactor = crate::job_supervisor::Redactor::new(&[], None, None);
     match action {
-        "list" => Ok(Outcome::success(json!({"jobs":jobs.listing(now)?}))),
+        "list" => {
+            let mut payload = json!({"jobs":jobs.listing(now)?});
+            redactor.value(&mut payload, 0);
+            Ok(Outcome::success(payload))
+        }
         "clear" => Ok(Outcome::success(json!({"cleared":jobs.prune(now)?}))),
         "show" | "stop" => {
             let id = args
@@ -27,7 +32,7 @@ pub fn run(
                 .and_then(Value::as_str)
                 .ok_or_else(|| RepoError::Message("Job ID missing".into()))?;
             let Some(mut record) = jobs.get(id, now)? else {
-                return Ok(Outcome::failed(format!("no job with id '{id}'")));
+                return Ok(Outcome::failed("no job with that id"));
             };
             if action == "stop" {
                 record = jobs
@@ -45,6 +50,7 @@ pub fn run(
                     .ok_or_else(|| RepoError::Message("Job result is not an object".into()))?
                     .insert("tail".into(), json!(tail));
             }
+            redactor.value(&mut record, 0);
             Ok(Outcome::success(record))
         }
         _ => Err(RepoError::Message("Unknown jobs command".into())),

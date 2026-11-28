@@ -25,6 +25,14 @@ fn scalar(arg: &Arg) -> &'static str {
 pub(crate) fn strict_tool(name: &str) -> bool {
     name.starts_with("page_")
         || name.starts_with("workflow_")
+        || name.starts_with("scrapling_")
+        || matches!(
+            name,
+            "engine_providers"
+                | "profile_capabilities"
+                | "profile_effective_identity"
+                | "regenerate_profile_identity"
+        )
         || matches!(
             name,
             "profile_ip_check" | "fleet_sync" | "capabilities" | "cookies_export"
@@ -49,11 +57,19 @@ fn schema(command: &Command, tool: &str) -> Value {
             property = json!({"type":"object","additionalProperties":false,"required":["id","name","steps"],"properties":{
                 "id":{"type":"string","description":"Portable lowercase workflow slug"},
                 "name":{"type":"string","description":"Workflow label"},
-                "steps":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["action"],"properties":{
-                    "action":{"enum":["navigate","click","fill","wait_ms","wait_selector","snapshot","screenshot"],"description":"QA step; navigate must be first"},
-                    "target":{"type":["string","null"],"description":"Loopback URL or selector, depending on action"},
-                    "value":{"type":["string","integer","null"],"description":"Text to fill or wait duration in milliseconds"}
-                }}}
+                "mode":{"type":"string","enum":["qa","extract"],"default":"qa"},
+                "schema_version":{"type":"integer","const":1},
+                "revision":{"type":"integer","minimum":1},
+                "profile_ids":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4,"uniqueItems":true},
+                "origins":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16},
+                "steps":{"type":"array","minItems":1,"maxItems":16,"items":{"oneOf":[
+                    {"type":"object","additionalProperties":false,"required":["action"],"properties":{
+                        "action":{"enum":["navigate","click","fill","wait_ms","wait_selector","snapshot","screenshot"],"description":"QA step; navigate must be first"},
+                        "target":{"type":["string","null"],"description":"Loopback URL or selector, depending on action"},
+                        "value":{"type":["string","integer","null"],"description":"Text to fill or wait duration in milliseconds"}
+                    }},
+                    {"type":"object","additionalProperties":false,"required":["origin","selector"],"properties":{"origin":{"type":"string"},"selector":{"type":"string","maxLength":512}}}
+                ]}}
             }});
         }
         if tool == "page_wait" && matches!(name, "ms" | "timeout_ms") {
@@ -103,16 +119,32 @@ fn schema(command: &Command, tool: &str) -> Value {
     schema
 }
 fn walk<'a>(command: &'a Command, path: Vec<String>, output: &mut Vec<(Vec<String>, &'a Command)>) {
-    if !command.has_subcommands() {
+    if !command.has_subcommands() || path == ["engines"] {
         if !path.is_empty() && path != ["serve"] && path != ["mcp"] {
-            output.push((path, command));
+            output.push((path.clone(), command));
         }
-        return;
+        if !command.has_subcommands() {
+            return;
+        }
     }
     for child in command.get_subcommands() {
         let mut path = path.clone();
         path.push(child.get_name().into());
         walk(child, path, output);
+    }
+}
+
+fn tool_name(path: &[String]) -> String {
+    if path == ["engines", "status"] {
+        "engine_providers".into()
+    } else if path == ["profiles", "capabilities"] {
+        "profile_capabilities".into()
+    } else if path == ["profiles", "identity", "show"] {
+        "profile_effective_identity".into()
+    } else if path == ["profiles", "identity", "regenerate"] {
+        "regenerate_profile_identity".into()
+    } else {
+        path.join("_").replace('-', "_")
     }
 }
 
@@ -123,7 +155,7 @@ pub fn tools() -> Vec<Value> {
     let mut leaves = Vec::new();
     walk(&command, Vec::new(), &mut leaves);
     leaves.into_iter().map(|(path, command)| {
-        let name = path.join("_").replace('-', "_");
+        let name = tool_name(&path);
         json!({"name":name, "description":command.get_about().map(ToString::to_string).unwrap_or_else(|| format!("numera {}", path.join(" "))), "inputSchema":schema(command, &name)})
     }).collect()
 }
@@ -142,7 +174,7 @@ pub(crate) fn argv_with_path(
     walk(&command, Vec::new(), &mut leaves);
     let (path, command) = leaves
         .into_iter()
-        .find(|(path, _)| path.join("_").replace('-', "_") == name)
+        .find(|(path, _)| tool_name(path) == name)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no such tool '{name}'")))?;
     if strict_tool(name)
         && arguments.keys().any(|key| {

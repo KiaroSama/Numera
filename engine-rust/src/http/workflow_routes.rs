@@ -2,7 +2,7 @@ use super::{
     automation_routes::{automation, result},
     profile_routes::Profiles,
 };
-use crate::browser::workflows::{self, LocalWorkflow, Workflows};
+use crate::browser::workflows::{self, Workflows, product::ProductStore};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -19,6 +19,8 @@ pub(super) fn routes(state: Arc<Profiles>) -> Router {
         .route("/api/workflows", get(list).post(save))
         .route("/api/workflows/{id}", delete(remove))
         .route("/api/workflows/{id}/run", post(run))
+        .route("/api/workflows/runs", get(runs))
+        .route("/api/workflows/runs/{run_id}/cancel", post(cancel))
         .route("/api/fleet/sync", post(fleet))
         .route(
             "/api/profiles/{id}/ip-check",
@@ -29,13 +31,23 @@ pub(super) fn routes(state: Arc<Profiles>) -> Router {
 }
 
 async fn list(State(state): State<Arc<Profiles>>) -> Response {
-    blocking(move || Ok(json!({"workflows":Workflows(&state.root).list()?}))).await
+    blocking(move || Ok(json!({"workflows":Workflows(&state.root).list_all()?}))).await
 }
 
-async fn save(State(state): State<Arc<Profiles>>, Json(workflow): Json<LocalWorkflow>) -> Response {
+async fn save(State(state): State<Arc<Profiles>>, Json(workflow): Json<Value>) -> Response {
+    blocking(move || Ok(Workflows(&state.root).save_definition(workflow)?)).await
+}
+
+async fn runs(State(state): State<Arc<Profiles>>) -> Response {
+    blocking(move || Ok(json!({"runs":ProductStore(&state.root).runs()?}))).await
+}
+
+async fn cancel(State(state): State<Arc<Profiles>>, Path(run_id): Path<String>) -> Response {
     blocking(move || {
-        Workflows(&state.root).save(&workflow)?;
-        Ok(json!({"workflow":workflow}))
+        Ok(
+            serde_json::to_value(ProductStore(&state.root).cancel(&run_id)?)
+                .map_err(std::io::Error::other)?,
+        )
     })
     .await
 }
@@ -51,7 +63,10 @@ async fn remove(State(state): State<Arc<Profiles>>, Path(id): Path<String>) -> R
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Run {
+    #[serde(default)]
     profile_ids: Vec<String>,
+    #[serde(default)]
+    background: bool,
 }
 
 async fn run(
@@ -60,16 +75,72 @@ async fn run(
     Json(input): Json<Run>,
 ) -> Response {
     blocking(move || {
-        let workflow = Workflows(&state.root).load(&id)?;
-        let report = workflows::run(
-            &automation(&state),
-            &workflow,
-            &input.profile_ids,
-            crate::native_entry::now()?,
-        )?;
-        serde_json::to_value(report)
-            .map_err(std::io::Error::other)
-            .map_err(Into::into)
+        let now = crate::native_entry::now()?;
+        let store = ProductStore(&state.root);
+        match store.load(&id) {
+            Ok(definition) => {
+                let ids = definition.profiles(&input.profile_ids)?;
+                if input.background {
+                    static SLOTS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> =
+                        std::sync::OnceLock::new();
+                    let permit =
+                        Arc::clone(SLOTS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(4))))
+                            .try_acquire_owned()
+                            .map_err(|_| {
+                                std::io::Error::new(
+                                    std::io::ErrorKind::WouldBlock,
+                                    "All background workflow slots are busy",
+                                )
+                            })?;
+                    let admission = crate::ownership::update_admission::Reservation::begin(
+                        &state.root,
+                        "product-workflow",
+                    )?;
+                    let run = store.begin(&definition, now)?;
+                    let response = serde_json::to_value(&run).map_err(std::io::Error::other)?;
+                    drop(tokio::task::spawn_blocking(move || {
+                        let (_admission, _permit) = (admission, permit);
+                        if ProductStore(&state.root)
+                            .execute(&automation(&state), &definition, &ids, run, || false)
+                            .is_err()
+                        {
+                            let log = crate::runtime_log::RuntimeLog::new(
+                                &state.root.join("logs"),
+                                "workflows",
+                            );
+                            log.event(
+                                "ERROR",
+                                "workflows",
+                                "Background workflow did not publish a result",
+                            );
+                        }
+                    }));
+                    return Ok(response);
+                }
+                let run = store.begin(&definition, now)?;
+                let report =
+                    store.execute(&automation(&state), &definition, &ids, run, || false)?;
+                Ok(serde_json::to_value(report).map_err(std::io::Error::other)?)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if input.background {
+                    return Err(crate::browser::automation::invalid(
+                        "Background HTTP runs require an extraction workflow",
+                    )
+                    .into());
+                }
+                let workflow = Workflows(&state.root).load(&id)?;
+                let report = workflows::run(
+                    &automation(&state),
+                    &workflow,
+                    &input.profile_ids,
+                    now,
+                    || false,
+                )?;
+                Ok(serde_json::to_value(report).map_err(std::io::Error::other)?)
+            }
+            Err(error) => Err(error.into()),
+        }
     })
     .await
 }

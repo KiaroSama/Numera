@@ -1,0 +1,85 @@
+use super::*;
+use numera_core::{http::scheduler::Scheduler, storage::schedules::ScheduleStoreError};
+use sha2::{Digest, Sha256};
+
+#[test]
+fn corrupt_schedules_are_preserved_by_all_operations() {
+    let temp = temp();
+    let root = temp.path();
+    let path = root.join("schedules.json");
+    let store = ScheduleStore::new(root.to_owned());
+    let host = "schedule-corruption-test";
+    let registry = Arc::new(Registry::new(root.to_owned(), host.into(), None).expect("registry"));
+    let scheduler = Scheduler::new(
+        root.to_owned(),
+        None,
+        host.into(),
+        registry,
+        lifecycle::runtime(root),
+    )
+    .expect("scheduler");
+    let request = json!({"everyHours":12,"minutes":5,"preset":"general"});
+
+    assert!(
+        store
+            .list()
+            .expect("missing file initializes empty")
+            .is_empty()
+    );
+    let row = store.add("p1", request.clone(), Some(1000.0)).expect("add");
+    let id = row["id"].as_str().expect("schedule ID");
+    assert_eq!(
+        store.list().expect("list").as_slice(),
+        std::slice::from_ref(&row)
+    );
+    assert_eq!(
+        store
+            .update(id, &json!({"minutes":7}))
+            .expect("update")
+            .expect("row")["minutes"]
+            .as_f64(),
+        Some(7.0)
+    );
+    assert!(store.delete(id).expect("delete"));
+    assert!(store.list().expect("list after delete").is_empty());
+
+    for (bytes, reason) in [
+        (&b"[{\"id\":\"schedule-a\""[..], "invalid JSON"),
+        (&b"{\"schedules\":[]}"[..], "not an array"),
+        (&b"[\xff]"[..], "not UTF-8"),
+    ] {
+        fs::write(&path, bytes).expect("write corrupt fixture");
+        let sha = Sha256::digest(bytes);
+        let unchanged = |error: numera_core::storage::repo::RepoError| {
+            let numera_core::storage::repo::RepoError::Io(error) = error else {
+                panic!("unexpected schedule error: {error}");
+            };
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            let Some(ScheduleStoreError::Corrupted {
+                path: found,
+                reason: detail,
+            }) = error.get_ref().and_then(|error| error.downcast_ref())
+            else {
+                panic!("missing typed corruption: {error}");
+            };
+            assert_eq!(found, &path);
+            assert!(detail.contains(reason), "{detail}");
+            let after = fs::read(&path).expect("read original bytes");
+            assert_eq!(after, bytes);
+            assert_eq!(Sha256::digest(&after), sha);
+        };
+        unchanged(store.list().expect_err("list corruption"));
+        unchanged(
+            store
+                .add("p1", request.clone(), Some(1000.0))
+                .expect_err("add corruption"),
+        );
+        unchanged(
+            store
+                .update("schedule-a", &json!({"minutes":7}))
+                .expect_err("update corruption"),
+        );
+        unchanged(store.delete("schedule-a").expect_err("delete corruption"));
+        unchanged(scheduler.tick().expect_err("tick corruption"));
+    }
+}

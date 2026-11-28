@@ -1,3 +1,8 @@
+pub use super::provider::{BackendCapabilityReport, FieldSupport};
+use super::{
+    provider::{MigrationStatus, UnsupportedBackend},
+    registry::OptionsFamily,
+};
 use crate::{devices::catalog, identity, models::Profile, validation};
 use serde_json::{Value, json};
 use std::io;
@@ -12,6 +17,10 @@ const RESOLVERS: [(&str, &str); 8] = [
     ("94.140.14.14", "https://dns.adguard-dns.com/dns-query"),
     ("208.67.222.222", "https://doh.opendns.com/dns-query"),
 ];
+
+pub(crate) fn disables_chromium_sandbox(arg: &str) -> bool {
+    arg.split_once('=').map_or(arg, |(switch, _)| switch) == "--no-sandbox"
+}
 
 fn dns_args(profile: &Profile) -> io::Result<Vec<String>> {
     let dns = crate::pool::trim(&profile.dns);
@@ -66,6 +75,101 @@ fn geolocation(profile: &Profile) -> io::Result<Option<Value>> {
     ))
 }
 
+pub fn backend_capability_report(
+    profile: &Profile,
+    backend: &str,
+) -> io::Result<BackendCapabilityReport> {
+    let family = OptionsFamily::builtin(backend)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Unknown engine"))?;
+    let fp = &profile.fingerprint;
+    let firefox = family == OptionsFamily::Camoufox;
+    let supported_os = matches!(fp.os.as_str(), "windows" | "macos" | "linux");
+    let compatible = !firefox || (supported_os && !fp.is_mobile);
+    let partial = |reason: &str| FieldSupport::Partial {
+        reason: reason.into(),
+    };
+    let unsupported = |reason: &str| FieldSupport::Unsupported {
+        reason: reason.into(),
+    };
+    let os_support = if !compatible {
+        unsupported("Camoufox generates desktop identities only")
+    } else if family == OptionsFamily::Cloak {
+        partial("Cloak selects its fingerprint platform independently of the requested OS")
+    } else if !firefox {
+        partial("Chromium projects device settings; it does not change the engine or host OS")
+    } else {
+        FieldSupport::Applied
+    };
+    let fields = [
+        ("os", os_support),
+        (
+            "device",
+            if !compatible {
+                unsupported("Camoufox does not emulate mobile devices")
+            } else if firefox {
+                partial("Camoufox generates its own desktop hardware and screen")
+            } else if family == OptionsFamily::Cloak {
+                partial(
+                    "Cloak uses the requested viewport but does not apply mobile or touch settings",
+                )
+            } else {
+                FieldSupport::Applied
+            },
+        ),
+        (
+            "user_agent",
+            if firefox {
+                partial("Camoufox generates a Firefox user agent for the requested desktop OS")
+            } else {
+                FieldSupport::Applied
+            },
+        ),
+        (
+            "locale",
+            if firefox {
+                partial("Camoufox resolves locale using its own configuration and optional GeoIP")
+            } else {
+                FieldSupport::Applied
+            },
+        ),
+        (
+            "timezone",
+            if firefox {
+                partial("Camoufox resolves timezone from its own locale and GeoIP configuration")
+            } else {
+                FieldSupport::Applied
+            },
+        ),
+    ]
+    .into_iter()
+    .map(|(key, support)| (key.into(), support))
+    .collect();
+    Ok(BackendCapabilityReport {
+        engine_family: if firefox { "firefox" } else { "chromium" }.into(),
+        requested_os: fp.os.clone(),
+        requested_mobile: fp.is_mobile,
+        effective_os: (compatible && family != OptionsFamily::Cloak).then(|| fp.os.clone()),
+        fields,
+        compatible,
+        migration_status: if compatible {
+            MigrationStatus::Current
+        } else {
+            MigrationStatus::RequiresMigration
+        },
+    })
+}
+
+pub fn validate_backend(profile: &Profile, backend: &str) -> io::Result<BackendCapabilityReport> {
+    let report = backend_capability_report(profile, backend)?;
+    if !report.compatible {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            UnsupportedBackend(report),
+        ));
+    }
+    Ok(report)
+}
+
 /// Build SDK options from a current, already IP-resolved profile. Resource paths
 /// and relay endpoints come from native services, not application-aware adapters.
 pub fn build(
@@ -77,12 +181,7 @@ pub fn build(
     extensions: &[String],
     relay: Option<&str>,
 ) -> io::Result<Value> {
-    if !["playwright", "patchright", "camoufox", "cloak"].contains(&backend) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Unknown engine",
-        ));
-    }
+    validate_backend(profile, backend)?;
     let proxy = match &profile.proxy {
         None => Value::Null,
         Some(proxy) => {
@@ -96,7 +195,7 @@ pub fn build(
     };
     let fp = &profile.fingerprint;
     if backend == "camoufox" {
-        let mut options = json!({"headless":headless, "os":if ["windows","macos","linux"].contains(&fp.os.as_str()) { &fp.os } else { "windows" }, "locale":fp.locale, "persistent_context":true, "user_data_dir":user_data_dir});
+        let mut options = json!({"headless":headless, "os":fp.os, "locale":fp.locale, "persistent_context":true, "user_data_dir":user_data_dir, "profile_id":profile.id, "profile_seed":fp.seed});
         if !proxy.is_null() {
             options["proxy"] = proxy;
             if !profile.ip_based.is_empty() {
@@ -154,12 +253,15 @@ pub fn build(
     }
     args.extend(profile.launch_args.iter().cloned());
     args.extend(extra_args.iter().cloned());
+    let args_before = args.len();
+    args.retain(|arg| !disables_chromium_sandbox(arg));
+    let chromium_sandbox = args.len() == args_before;
     if backend == "cloak" {
         return Ok(
-            json!({"user_data_dir":user_data_dir,"headless":headless,"proxy":proxy,"user_agent":fp.user_agent,"viewport":{"width":fp.viewport_width,"height":fp.viewport_height},"locale":fp.locale,"timezone":fp.timezone,"geoip":profile.proxy.is_some(),"args":args}),
+            json!({"user_data_dir":user_data_dir,"headless":headless,"chromium_sandbox":chromium_sandbox,"proxy":proxy,"user_agent":fp.user_agent,"viewport":{"width":fp.viewport_width,"height":fp.viewport_height},"locale":fp.locale,"timezone":fp.timezone,"geoip":profile.proxy.is_some(),"args":args}),
         );
     }
-    let mut options = json!({"user_data_dir":user_data_dir,"headless":headless,"channel":if headless { Some("chromium") } else { None },"args":args,"ignore_default_args":["--enable-automation"],"user_agent":fp.user_agent,"locale":fp.locale,"timezone_id":fp.timezone,"viewport":{"width":fp.viewport_width,"height":fp.viewport_height},"screen":{"width":fp.screen_width,"height":fp.screen_height},"is_mobile":fp.is_mobile,"device_scale_factor":if fp.device_pixel_ratio.as_f64().is_some_and(|value| value != 0.0) { Value::Number(fp.device_pixel_ratio.clone()) } else if fp.is_mobile { json!(2.0) } else { json!(1.0) },"has_touch":fp.max_touch_points>0});
+    let mut options = json!({"user_data_dir":user_data_dir,"headless":headless,"chromium_sandbox":chromium_sandbox,"channel":if headless { Some("chromium") } else { None },"args":args,"ignore_default_args":["--enable-automation"],"user_agent":fp.user_agent,"locale":fp.locale,"timezone_id":fp.timezone,"viewport":{"width":fp.viewport_width,"height":fp.viewport_height},"screen":{"width":fp.screen_width,"height":fp.screen_height},"is_mobile":fp.is_mobile,"device_scale_factor":if fp.device_pixel_ratio.as_f64().is_some_and(|value| value != 0.0) { Value::Number(fp.device_pixel_ratio.clone()) } else if fp.is_mobile { json!(2.0) } else { json!(1.0) },"has_touch":fp.max_touch_points>0});
     let mut headers = identity::headers(fp).map_err(io::Error::other)?["low"].clone();
     headers["accept-language"] = fp
         .languages

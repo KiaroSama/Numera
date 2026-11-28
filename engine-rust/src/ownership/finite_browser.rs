@@ -23,7 +23,7 @@ impl Registry {
                 "Profile session is in use",
             ));
         }
-        let (session, profile) = admission::current(
+        let (mut session, profile) = admission::current(
             &self.root,
             id,
             requested_name,
@@ -32,8 +32,16 @@ impl Registry {
             now()?,
         )
         .map_err(io::Error::other)?;
-        let mut adapter = activate(session, profile).map_err(io::Error::other)?;
-        let result = if *self.closed.lock().map_err(|_| poisoned())? {
+        let start = self.begin_start(id)?;
+        start.bind(&mut session);
+        let mut adapter =
+            activate(session, profile).map_err(|error| io::Error::other(start.failure(error)))?;
+        let result = if !start.complete()? {
+            Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Browser startup cancelled",
+            ))
+        } else if *self.closed.lock().map_err(|_| poisoned())? {
             Err(io::Error::other("Session registry is shutting down"))
         } else {
             operation(&mut adapter)
@@ -41,13 +49,14 @@ impl Registry {
         let cleanup = adapter.close(Duration::from_secs(10));
         match cleanup {
             Err(error) => {
-                self.entries.lock().map_err(|_| poisoned())?.insert(
-                    id.into(),
+                self.insert_entry(
+                    id,
                     Entry {
                         owner: Owner::Browser(adapter),
                         kind: Kind::Finite,
                         schedule: None,
                         details: None,
+                        settling: true,
                     },
                 );
                 Err(error)

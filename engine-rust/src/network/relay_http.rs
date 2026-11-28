@@ -200,6 +200,7 @@ pub(super) async fn serve(
             return Ok(());
         }
     };
+    // Starting the upstream stream includes HTTPS certificate validation before auth is built.
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         if upstream.socks() && connect {
             client

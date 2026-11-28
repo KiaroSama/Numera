@@ -7,8 +7,22 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
+
+fn check_cancelled(cancel: Option<&AtomicBool>) -> io::Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "Browser startup cancelled",
+        ));
+    }
+    Ok(())
+}
 
 /// Admission owns the non-reentrant lease before any session helper is born.
 /// SDK adapters must remain inert until this owner has published their claim.
@@ -22,6 +36,7 @@ pub struct Session {
     admission: Option<super::update_admission::Reservation>,
     browser_units: Option<PathBuf>,
     shared_browser_units: bool,
+    startup_cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Session {
@@ -57,7 +72,16 @@ impl Session {
             admission: Some(admission),
             browser_units: None,
             shared_browser_units: false,
+            startup_cancel: None,
         })
+    }
+
+    pub(super) fn bind_startup(&mut self, cancel: Arc<AtomicBool>) {
+        self.startup_cancel = Some(cancel);
+    }
+
+    pub(crate) fn check_startup_cancelled(&self) -> io::Result<()> {
+        check_cancelled(self.startup_cancel.as_deref())
     }
 
     #[cfg(unix)]
@@ -90,6 +114,7 @@ impl Session {
     /// Start an inert adapter, not an arbitrary browser-capable command. The
     /// adapter's activation handshake is a separate required browser contract.
     pub fn spawn(&mut self, command: &mut Command, what: &str) -> io::Result<&mut OwnedTree> {
+        self.check_startup_cancelled()?;
         if self.tree.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -102,6 +127,7 @@ impl Session {
         let lock = DataLock::transaction(&self.root)?;
         let _guard = lock.acquire_configured()?;
         super::update_admission::assert_open_locked(&self.root)?;
+        self.check_startup_cancelled()?;
         self.tree = Some(match OwnedTree::spawn_classified(command) {
             Ok(tree) => tree,
             Err(failure) => {
@@ -194,7 +220,9 @@ impl Session {
                 message: "Session owns no helper tree".into(),
             });
         };
+        let cancel = self.startup_cancel.as_deref();
         let result = super::ready::await_ready(path, budget, || {
+            check_cancelled(cancel)?;
             tree.child_mut()
                 .try_wait()
                 .map(|status| status.map(|status| status.code().unwrap_or(-1)))

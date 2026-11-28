@@ -56,8 +56,8 @@ impl Service {
             json!({
                 "current": current.version,
                 "latest": offer.map(|offer| offer.manifest.version.as_str()),
-                "update_available": offer.is_some(),
-                "verified": offer.is_some(),
+                "update_available": (!matches!(state.status.state.as_str(), "unavailable" | "failed_check" | "checking")).then_some(offer.is_some()),
+                "verified": offer.is_some() || state.status.state == "incompatible",
                 "notes": offer.map(|offer| offer.notes.as_str()),
             })
         });
@@ -172,7 +172,10 @@ impl Service {
     pub(super) fn check_now(&self) -> io::Result<()> {
         let current = self.status().current;
         let generation = transaction::generation_floor(&self.root, current.generation)?;
-        let offer = download::discover(
+        let download::Discovery {
+            offer,
+            incompatible,
+        } = download::discover(
             generation,
             &self.platform,
             &self.key,
@@ -201,14 +204,18 @@ impl Service {
         });
         state.status.state = if offer.is_some() {
             "available"
+        } else if incompatible {
+            "incompatible"
         } else {
             "current"
         }
         .into();
         state.status.message = if offer.is_some() {
             "A signed update is available. Download requires your approval."
+        } else if incompatible {
+            "A newer signed generation was found, but it cannot be installed on this system."
         } else {
-            "No newer compatible signed generation was found."
+            "No newer signed generation was found."
         }
         .into();
         state.status.can_cancel = false;

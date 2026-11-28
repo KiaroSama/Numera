@@ -1,7 +1,7 @@
 use crate::{
     browser::{
         automation::{Automation, PageAction, invalid},
-        workflows::{self, LocalWorkflow, Workflows},
+        workflows::{self, WorkflowOutcome, Workflows, product::ProductStore},
     },
     cli::{application::Application, profile_commands::Outcome, reflection},
     storage::repo::RepoError,
@@ -13,6 +13,7 @@ pub(super) fn run(
     service: &Application<'_>,
     args: &Map<String, Value>,
     now: f64,
+    cancelled: impl FnMut() -> bool,
 ) -> Result<Outcome, RepoError> {
     let text = |key| args.get(key).and_then(Value::as_str);
     let need = |key| {
@@ -46,32 +47,72 @@ pub(super) fn run(
                 &PageAction::parse(need("page_command")?, args)?,
                 now,
             )?,
-            "workflow" => match need("workflow_command")? {
-                "list" => json!({"workflows":store.list()?}),
-                "save" => {
-                    let input = need("workflow")?;
-                    if input.len() > 128 * 1024 {
-                        return Err(invalid("Workflow document exceeds 128 KiB").into());
+            "workflow" => {
+                let product = ProductStore(service.root);
+                match need("workflow_command")? {
+                    "list" => json!({"workflows":store.list_all()?}),
+                    "save" => {
+                        let input = need("workflow")?;
+                        if input.len() > 128 * 1024 {
+                            return Err(invalid("Workflow document exceeds 128 KiB").into());
+                        }
+                        store.save_definition(
+                            serde_json::from_str(input)
+                                .map_err(|_| invalid("Provide a valid workflow JSON object"))?,
+                        )?
                     }
-                    let workflow: LocalWorkflow = serde_json::from_str(input)
-                        .map_err(|_| invalid("Provide a valid workflow JSON object"))?;
-                    store.save(&workflow)?;
-                    json!({"workflow":workflow})
+                    "delete" => {
+                        let id = need("id")?;
+                        store.delete(id)?;
+                        json!({"deleted":true,"id":id})
+                    }
+                    "runs" => json!({"runs":product.runs()?}),
+                    "cancel" => serde_json::to_value(product.cancel(need("run_id")?)?)
+                        .map_err(io::Error::other)?,
+                    "run" => {
+                        let id = need("id")?;
+                        match product.load(id) {
+                            Ok(definition) => {
+                                let selection =
+                                    if args.get("profile_ids").is_some_and(Value::is_array) {
+                                        ids()?
+                                    } else {
+                                        vec![]
+                                    };
+                                let selection = definition.profiles(&selection)?;
+                                let run = product.begin(&definition, now)?;
+                                serde_json::to_value(product.execute(
+                                    &automation,
+                                    &definition,
+                                    &selection,
+                                    run,
+                                    cancelled,
+                                )?)
+                                .map_err(io::Error::other)?
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                                serde_json::to_value(workflows::run(
+                                    &automation,
+                                    &store.load(id)?,
+                                    &ids()?,
+                                    now,
+                                    cancelled,
+                                )?)
+                                .map_err(io::Error::other)?
+                            }
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
+                    _ => return Err(invalid("Unknown workflow command").into()),
                 }
-                "delete" => {
-                    let id = need("id")?;
-                    store.delete(id)?;
-                    json!({"deleted":true,"id":id})
-                }
-                "run" => serde_json::to_value(workflows::run(
-                    &automation,
-                    &store.load(need("id")?)?,
-                    &ids()?,
-                    now,
-                )?)
-                .map_err(io::Error::other)?,
-                _ => return Err(invalid("Unknown workflow command").into()),
-            },
+            }
+            "scrapling" => {
+                crate::integrations::scrapling_command(service.root, &automation, args, cancelled)?
+            }
+            "engines" => {
+                serde_json::to_value(crate::browser::providers::numera_core_v2::describe_status())
+                    .map_err(io::Error::other)?
+            }
             "fleet" => workflows::fleet(
                 service.repo,
                 service.sessions,
@@ -82,37 +123,23 @@ pub(super) fn run(
                 now,
             )?,
             "profile" => workflows::profile_ip_check(service.repo, need("id")?, now)?,
+            "profiles" => match need("profiles_command")? {
+                "capabilities" => crate::browser::profile_inspection::capabilities(
+                    service.repo,
+                    need("id")?,
+                    now,
+                )?,
+                "identity" => crate::browser::profile_inspection::identity(
+                    service.repo,
+                    service.host,
+                    need("id")?,
+                    now,
+                    need("identity_command")? == "regenerate",
+                )?,
+                _ => return Err(invalid("Unknown profile inspection command").into()),
+            },
             "update" => match text("update_command").unwrap_or("") {
-                "check" => {
-                    let channel = text("channel").unwrap_or("all");
-                    let registry = crate::browser::provider::ProviderRegistry::default();
-                    let browsers: Vec<Value> = registry
-                        .list()
-                        .into_iter()
-                        .map(|provider| {
-                            json!({
-                                "id": provider.id(),
-                                "display_name": provider.display_name(),
-                                "capabilities": provider.capabilities(),
-                                "update_available": Value::Null,
-                            })
-                        })
-                        .collect();
-                    json!({
-                        "ok": false,
-                        "state": "unavailable",
-                        "checked": false,
-                        "message": "Use Software updates in the portable desktop to check and review signed releases. Standalone CLI discovery is unavailable; no remote check was performed.",
-                        "channel": channel,
-                        "app": {
-                            "current": env!("CARGO_PKG_VERSION"),
-                            "latest": Value::Null,
-                            "update_available": Value::Null,
-                            "verified": false,
-                        },
-                        "browsers": browsers,
-                    })
-                }
+                "check" => crate::http::update_routes::cli_check(text("channel").unwrap_or("all"))?,
                 "config" => {
                     let current = crate::http::update_routes::preferences(service.root, None)
                         .map_err(|error| RepoError::Message(error.to_string()))?;
@@ -148,10 +175,19 @@ pub(super) fn run(
                     })
                 }
                 "apply" => {
-                    return Err(invalid(
-                        "Signed update activation requires the desktop updater bridge or verified local release installer",
-                    )
-                    .into());
+                    let Some(offer) = text("offer_id") else {
+                        return Err(invalid("Signed update activation requires the desktop updater bridge, a reviewed --offer-id and explicit approval").into());
+                    };
+                    let (status, mut result) = crate::http::update_routes::cli_apply(
+                        service.root,
+                        text("channel").unwrap_or("all"),
+                        offer,
+                    )?;
+                    if !result.is_object() {
+                        return Err(io::Error::other("Invalid desktop updater response").into());
+                    }
+                    result["ok"] = (status.is_success() && result["ok"] != false).into();
+                    result
                 }
                 _ => return Err(invalid("Unknown update subcommand").into()),
             },
@@ -163,11 +199,29 @@ pub(super) fn run(
     })();
     Ok(match result {
         Ok(value) => Outcome {
-            exit: i32::from(
-                text("command") == Some("update")
-                    && text("update_command") == Some("check")
-                    && value["checked"] != true,
-            ),
+            exit: match (
+                text("command"),
+                text("workflow_command"),
+                text("update_command"),
+            ) {
+                (Some("workflow"), Some("run"), _) => {
+                    serde_json::from_value::<WorkflowOutcome>(value["outcome"].clone())
+                        .map_or(4, WorkflowOutcome::exit_code)
+                }
+                (Some("update"), _, Some("check")) => {
+                    i32::from(value["checked"] != true || value["state"] == "incompatible")
+                }
+                (Some("update"), _, Some("apply")) => i32::from(value["ok"] != true),
+                (Some("scrapling"), _, _) if text("scrapling_command") == Some("extract") => {
+                    match value["status"].as_str() {
+                        Some("succeeded") => 0,
+                        Some("cancelled") => 130,
+                        Some("outcome_unknown") => 4,
+                        _ => 1,
+                    }
+                }
+                _ => 0,
+            },
             payload: value,
         },
         Err(error) => Outcome {

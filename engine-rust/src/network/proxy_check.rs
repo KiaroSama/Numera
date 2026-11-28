@@ -22,37 +22,12 @@ const ECHO: [&str; 3] = [
 ];
 
 fn proxy_client(proxy: &Value, budget: Duration) -> io::Result<Client> {
-    let kind = proxy
-        .get("type")
-        .map(value_text)
-        .unwrap_or_else(|| "HTTP".into())
-        .to_uppercase();
     let user = proxy["user"].as_str().filter(|user| !user.is_empty());
-    // Reqwest SOCKS4 does not carry USERID. Do not silently discard credentials.
-    if kind == "SOCKS4" && user.is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Authenticated SOCKS4 requires the native proxy relay",
-        ));
-    }
     let host = proxy["host"]
         .as_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Proxy host is not text"))?;
     let port = value_text(&proxy["port"]);
-    let scheme = match kind.as_str() {
-        "SOCKS4" => "socks4a",
-        "SOCKS5" => "socks5h",
-        // Original urllib check uses HTTP transport for both pool HTTP kinds.
-        "HTTP" | "HTTPS" | "" => "http",
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Unsupported proxy transport",
-            ));
-        }
-    };
-    let address =
-        pool::server_url("HTTP", host, &port)?.replacen("http://", &format!("{scheme}://"), 1);
+    let address = pool::server_url("HTTP", host, &port)?;
     let mut transport = reqwest::Proxy::all(address).map_err(failure)?;
     if let Some(user) = user {
         transport = transport.basic_auth(user, proxy["pass"].as_str().unwrap_or(""));
@@ -122,7 +97,7 @@ pub async fn check(proxy: &Value, budget: Duration) -> Value {
 pub(crate) async fn check_at(proxy: &Value, budget: Duration, endpoints: &[&str]) -> Value {
     let started = Instant::now();
     let kind = proxy["type"].as_str().unwrap_or("").to_ascii_uppercase();
-    let relay = if matches!(kind.as_str(), "SOCKS4" | "SOCKS5") {
+    let relay = if !matches!(kind.as_str(), "" | "HTTP") {
         let model = crate::proxy::Proxy::from_record(
             &json!({
                 "server":match pool::server_url(&kind,proxy["host"].as_str().unwrap_or(""), &value_text(&proxy["port"])) {
@@ -152,9 +127,9 @@ pub(crate) async fn check_at(proxy: &Value, budget: Duration, endpoints: &[&str]
     } else {
         proxy.clone()
     };
-    let result = check_client(&selected, budget, endpoints, started).await;
+    let mut result = check_client(&selected, budget, endpoints, started).await;
     if let Some(mut relay) = relay {
-        let mut result = result;
+        result["transport"] = relay.transport().scheme().into();
         if !truth(&result["ok"])
             && let Some(error) = relay.last_error()
         {
@@ -253,7 +228,8 @@ mod tests {
             ("http://proxy.test", "HTTP", "proxy.test", 0),
             ("http://[2001:db8::1]:80", "HTTP", "2001:db8::1", 80),
             ("socks5://proxy.test:1080", "SOCKS5", "proxy.test", 1080),
-            ("socks4a://proxy.test:1080", "HTTP", "proxy.test", 1080),
+            ("socks4a://proxy.test:1080", "SOCKS4A", "proxy.test", 1080),
+            ("socks5h://proxy.test:1080", "SOCKS5H", "proxy.test", 1080),
         ] {
             let proxy = crate::proxy::Proxy::from_record(
                 &json!({"server":server,"username":"user","password":"synthetic","country":null}),

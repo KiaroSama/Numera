@@ -220,7 +220,14 @@ impl Service {
                     "ERROR",
                     &format!("Update operation refused kind={:?}", error.kind()),
                 );
-                service.set(if error.kind()==io::ErrorKind::ConnectionAborted{"cancelled"}else{"error"},if error.kind()==io::ErrorKind::ConnectionAborted{"Update cancelled; the current installation is unchanged."}else{"Update could not complete safely. The current generation or its recovery journal is retained."});
+                let (state, message) = if error.kind() == io::ErrorKind::ConnectionAborted {
+                    ("cancelled", "Update cancelled; the current installation is unchanged.")
+                } else if checking && service.status().state == "checking" {
+                    ("failed_check", "The desktop could not retrieve or verify signed update metadata.")
+                } else {
+                    ("error", "Update could not complete safely. The current generation or its recovery journal is retained.")
+                };
+                service.set(state, message);
             }
         });
         match spawned {

@@ -61,6 +61,16 @@ pub fn call_controlled(
         }
         Err(error) => return Err(error.into()),
     };
+    if name == "scrapling_extract"
+        && arguments
+            .get("detach")
+            .is_some_and(crate::conversion::truth)
+    {
+        return crate::mcp_http::input_error(
+            "Extraction runs inline so page content is never stored in job logs".into(),
+        )
+        .map_err(Failure::from);
+    }
     if arguments
         .get("detach")
         .is_some_and(crate::conversion::truth)

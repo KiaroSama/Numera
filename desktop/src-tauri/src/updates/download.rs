@@ -149,7 +149,7 @@ fn discover_latest(
     key: &[u8; 32],
     now: u64,
     cancelled: &AtomicBool,
-) -> io::Result<Option<Offer>> {
+) -> io::Result<Discovery> {
     let check = |url: &str, limit| {
         if cancelled.load(Ordering::Acquire) {
             return Err(io::Error::new(
@@ -169,10 +169,10 @@ fn discover_latest_with(
     key: &[u8; 32],
     now: u64,
     mut fetch: impl FnMut(&str, u64) -> io::Result<Vec<u8>>,
-) -> io::Result<Option<Offer>> {
+) -> io::Result<Discovery> {
     let data = match fetch(&latest_release_url(), manifest::METADATA_LIMIT) {
         Ok(data) => data,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Discovery::default()),
         Err(error) => return Err(error),
     };
     let release: serde_json::Value = serde_json::from_slice(&data)
@@ -181,7 +181,7 @@ fn discover_latest_with(
         .as_str()
         .ok_or_else(|| manifest::error("Latest GitHub tag is missing"))?;
     if tag.starts_with("build-") || release["draft"] == true || release["prerelease"] == true {
-        return Ok(None);
+        return Ok(Discovery::default());
     }
     let version = tag.strip_prefix('v').unwrap_or(tag);
     if version.len() > 64
@@ -205,26 +205,28 @@ fn discover_latest_with(
             "Signed manifest does not match the latest release tag",
         ));
     }
-    if !manifest.suitable(current, now) {
-        return Ok(None);
-    }
-    let Some(asset) = manifest
+    let asset = manifest
         .assets
         .iter()
-        .find(|asset| asset.platform == platform)
-        .cloned()
-    else {
-        return Ok(None);
+        .find(|asset| asset.platform == platform);
+    let Some(asset) = asset.filter(|_| manifest.suitable(current, now)).cloned() else {
+        return Ok(Discovery {
+            offer: None,
+            incompatible: manifest.generation > current,
+        });
     };
-    Ok(Some(Offer {
-        id: manifest::digest(&bytes),
-        manifest,
-        asset,
-        bytes,
-        signature,
-        notes: release_notes(&release),
-        tag: tag.to_owned(),
-    }))
+    Ok(Discovery {
+        offer: Some(Offer {
+            id: manifest::digest(&bytes),
+            manifest,
+            asset,
+            bytes,
+            signature,
+            notes: release_notes(&release),
+            tag: tag.to_owned(),
+        }),
+        incompatible: false,
+    })
 }
 
 fn release_notes(release: &serde_json::Value) -> String {
@@ -293,26 +295,37 @@ pub struct Offer {
     #[cfg(not(feature = "update-acceptance"))]
     pub tag: String,
 }
-pub fn discover(
+#[derive(Default)]
+pub(super) struct Discovery {
+    pub(super) offer: Option<Offer>,
+    pub(super) incompatible: bool,
+}
+
+pub(super) fn discover(
     current: u64,
     platform: &str,
     key: &[u8; 32],
     now: u64,
     cancelled: &AtomicBool,
-) -> io::Result<Option<Offer>> {
+) -> io::Result<Discovery> {
     let client = client()?;
     #[cfg(not(feature = "update-acceptance"))]
-    if let Some(offer) = discover_latest(&client, current, platform, key, now, cancelled)? {
-        return Ok(Some(offer));
+    let latest = discover_latest(&client, current, platform, key, now, cancelled)?;
+    #[cfg(feature = "update-acceptance")]
+    let latest = Discovery::default();
+    if latest.offer.is_some() {
+        return Ok(latest);
     }
-    discover_with(
+    let mut found = discover_with(
         current,
         platform,
         key,
         now,
         cancelled,
         |url, limit, budget| bounded_bytes(&client, url, limit, budget),
-    )
+    )?;
+    found.incompatible |= latest.incompatible;
+    Ok(found)
 }
 fn discover_with(
     current: u64,
@@ -321,8 +334,9 @@ fn discover_with(
     now: u64,
     cancelled: &AtomicBool,
     mut fetch: impl FnMut(&str, u64, Duration) -> io::Result<Vec<u8>>,
-) -> io::Result<Option<Offer>> {
+) -> io::Result<Discovery> {
     let mut best: Option<Offer> = None;
+    let mut incompatible = false;
     let mut failed = false;
     let mut complete = false;
     let end = Instant::now() + Duration::from_secs(60);
@@ -410,23 +424,20 @@ fn discover_with(
                 failed = true;
                 continue;
             }
-            if !manifest.suitable(current, now)
-                || !manifest
-                    .assets
-                    .iter()
-                    .any(|asset| asset.platform == platform)
-                || best
-                    .as_ref()
-                    .is_some_and(|offer| offer.manifest.generation >= manifest.generation)
-            {
-                continue;
-            }
             let asset = manifest
                 .assets
                 .iter()
-                .find(|asset| asset.platform == platform)
-                .cloned()
-                .ok_or_else(|| manifest::error("Compatible asset missing"))?;
+                .find(|asset| asset.platform == platform);
+            let Some(asset) = asset.filter(|_| manifest.suitable(current, now)).cloned() else {
+                incompatible |= manifest.generation > current;
+                continue;
+            };
+            if best
+                .as_ref()
+                .is_some_and(|offer| offer.manifest.generation >= manifest.generation)
+            {
+                continue;
+            }
             best = Some(Offer {
                 id: manifest::digest(&metadata),
                 manifest,
@@ -454,7 +465,10 @@ fn discover_with(
             "Update discovery incomplete; release metadata could not be authenticated or retrieved",
         ));
     }
-    Ok(best)
+    Ok(Discovery {
+        offer: best,
+        incompatible,
+    })
 }
 #[cfg(test)]
 #[path = "discovery_tests.rs"]

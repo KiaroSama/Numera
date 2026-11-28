@@ -2,7 +2,7 @@
 use crate::job_supervisor::{read, record_location, remove};
 use crate::{
     job_arguments,
-    jobs::{JobStore, child_argv},
+    jobs::{JobStore, JobSummary, child_argv},
     ownership::{identity, recorded_tree},
     storage::{atomic::write_json, paths::safe_id},
 };
@@ -256,8 +256,10 @@ impl JobStore {
             )
             .into());
         }
-        let argv = child_argv(options.argv, &root);
-        let mut request = json!({"id":id,"root":root,"executable":executable,"argv":argv,
+        let argv = zeroize::Zeroizing::new(child_argv(options.argv, &root));
+        let private = job_arguments::seal(&id, &root, &argv)?;
+        drop(argv);
+        let mut request = json!({"id":id,"root":root,"executable":executable,"argv":private.public,
             "command":options.command,"profile":options.profile,"started":now()?});
         if serde_json::to_vec(&request)
             .map_err(io::Error::other)?
@@ -270,8 +272,6 @@ impl JobStore {
             )
             .into());
         }
-        let private = job_arguments::seal(&id, &root, &argv)?;
-        request["argv"] = json!(private.public);
         request["privateArgv"] = private.envelope;
         let launch = serde_json::to_vec(&request).map_err(io::Error::other)?;
         if launch.len() as u64 > job_arguments::MAX_LAUNCH {
@@ -283,12 +283,10 @@ impl JobStore {
         }
         crate::storage::atomic::write_bytes(&record.with_extension("launch"), &launch)?;
         crate::ownership::unit_report::initialize(&record.with_extension("units"))?;
-        write_json(
-            &record,
-            &json!({"id":id,"argv":request["argv"],"command":options.command,
-            "profile":options.profile,"log":record.with_extension("log"),"started":request["started"],
-            "pid":Value::Null,"units":record.with_extension("units")}),
-        )?;
+        let mut summary = serde_json::to_value(JobSummary::from_launch(&id, &request, &record))
+            .map_err(io::Error::other)?;
+        summary["pid"] = Value::Null;
+        write_json(&record, &summary)?;
         let parent_pid = std::process::id();
         let parent_token = identity::started_at(parent_pid)?
             .ok_or_else(|| io::Error::other("Detached parent has no birth identity"))?;
@@ -300,6 +298,7 @@ impl JobStore {
             .env(job_arguments::KEY_ENV, private.key.as_str())
             .env_remove("NUMERA_HELPER_UNITS")
             .env_remove("NUMERA_NATIVE_JOB_GATE")
+            .env_remove(job_arguments::STDIN_ENV)
             .env_remove("NUMERA_JOB_FILE")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

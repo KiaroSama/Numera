@@ -32,6 +32,12 @@ fn icon_at(name: &str, size: u8) -> String {
             "M4 3h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm0 11h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM7 6.5h.01M7 17.5h.01"
         }
         "automation" => "m13 2-9 12h7l-1 8 10-12h-7l1-8Z",
+        "workflows" => "M3 3h6v6H3zM15 15h6v6h-6zM6 9v9h9",
+        "partial" => "M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16m-4 8h8",
+        "clock" => "M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16v5l3 3",
+        "question" => {
+            "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18m-2.5 6a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.7m0 3h.01"
+        }
         "settings" => {
             "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1 1-3Z"
         }
@@ -490,6 +496,7 @@ pub fn view(a: &App) -> String {
         "proxies" => proxies(a),
         "folders" => folders(a),
         "automation" => automation(a),
+        "workflows" => parity::workflows(a),
         "settings" => settings(a),
         v => format!(
             r#"<div class="ps-empty"><h2>{}</h2><p>This view is not available.</p></div>"#,
@@ -529,3 +536,6 @@ pub use modal::modal;
 
 #[path = "render_release.rs"]
 mod release;
+
+#[path = "render_parity.rs"]
+mod parity;

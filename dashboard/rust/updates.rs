@@ -41,12 +41,14 @@ pub fn bridge(candidate: &Value) -> Option<Bridge> {
         token: token.into(),
     })
 }
-pub const STATES: [&str; 12] = [
+pub const STATES: [&str; 14] = [
     "idle",
     "checking",
     "available",
     "current",
     "unavailable",
+    "incompatible",
+    "failed_check",
     "downloading",
     "ready",
     "deferred",

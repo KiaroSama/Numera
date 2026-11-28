@@ -14,6 +14,7 @@ pub(super) fn engines(a: &App) -> String {
         r#"<div class="ps-scroll"><div class="ps-eng-hero"><div class="ps-eng-hero-badge">Browser backends</div><h1 class="ps-eng-title">Manage profiles in Numera.<br><span class="grad">Launch them in a browser.</span></h1><p class="ps-eng-lead">Numera stores your profile settings and manages each session. The selected backend connects the manager to a compatible browser that opens your pages.</p><div class="ps-eng-flow"><span class="ps-flow-node">Profile manager</span> → <span class="ps-flow-node">Runtime adapter</span> → <span class="ps-flow-node">Browser</span></div></div>"#,
     );
     o.push_str(&update_panel(a));
+    o.push_str(&parity::integrations(a));
     o.push_str(&cloak(a));
     for (recommended, title) in [(true, "Recommended"), (false, "Also available")] {
         o.push_str(&section(title));

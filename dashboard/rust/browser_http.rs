@@ -149,6 +149,7 @@ pub(super) async fn request(
             || path.ends_with("/cookies")
             || path.starts_with("/api/updates/apply")
             || path == "/api/fleet/sync"
+            || path == "/api/integrations/scrapling/updates/apply"
             || path.contains("/cookies/export?")
         {
             310000
@@ -274,6 +275,58 @@ async fn bounded_bytes(
     }
     Ok(bytes)
 }
+pub(super) fn sync_native_theme() {
+    let runtime = runtime();
+    {
+        let mut r = runtime.borrow_mut();
+        if r.theme_syncing || r.state.update_bridge.is_none() {
+            return;
+        }
+        r.theme_syncing = true;
+    }
+    spawn_local(async move {
+        loop {
+            let (bridge, theme) = {
+                let r = runtime.borrow();
+                let Some(bridge) = r.state.update_bridge.clone().filter(|_| !r.disposed) else {
+                    break;
+                };
+                (bridge, r.state.theme.clone())
+            };
+            let _ = post_native_theme(&bridge, &theme).await;
+            let r = runtime.borrow();
+            if r.state.theme == theme && r.state.update_bridge.as_ref() == Some(&bridge) {
+                break;
+            }
+        }
+        runtime.borrow_mut().theme_syncing = false;
+    });
+}
+
+async fn post_native_theme(bridge: &updates::Bridge, theme: &str) -> Result<(), ApiError> {
+    let deadline = Deadline::new(10_000)?;
+    let headers = web_sys::Headers::new().map_err(network)?;
+    headers
+        .set("Content-Type", "application/json")
+        .map_err(network)?;
+    headers
+        .set("X-Numera-Update-Token", &bridge.token)
+        .map_err(network)?;
+    let init = RequestInit::new();
+    init.set_method("POST");
+    init.set_headers(&headers);
+    init.set_body(&JsValue::from_str(&json!({"theme":theme}).to_string()));
+    init.set_signal(Some(&deadline.controller.signal()));
+    init.set_redirect(web_sys::RequestRedirect::Error);
+    init.set_credentials(web_sys::RequestCredentials::Omit);
+    let _ = JsFuture::from(
+        window().fetch_with_str_and_init(&format!("{}/theme", bridge.endpoint), &init),
+    )
+    .await
+    .map_err(network)?;
+    Ok(())
+}
+
 pub(super) async fn run_update(action: &str, id: &str) -> Result<(), ApiError> {
     let a = snapshot();
     let Some(bridge) = a.update_bridge else {

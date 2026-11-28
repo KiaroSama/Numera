@@ -10,7 +10,7 @@ use super::{
     fingerprint::Model,
     options,
 };
-use crate::storage::archive_paths::Staging;
+use crate::{browser::effective_identity::identity_preparation, storage::archive_paths::Staging};
 use playwright_rs::BrowserContext;
 use serde_json::{Map, Value, json};
 use std::{
@@ -287,6 +287,23 @@ impl Prepared {
             .and_then(Value::as_str)
             .filter(|v| !v.is_empty())
             .ok_or_else(|| bad("Camoufox profile directory is missing"))?;
+        let preparation = match (input.get("profile_id"), input.get("profile_seed")) {
+            (None, None) => None,
+            (Some(Value::String(id)), Some(Value::Number(seed))) => {
+                Some(identity_preparation(Path::new(profile), id, seed)?)
+            }
+            _ => return Err(bad("Camoufox profile identity inputs are invalid").into()),
+        };
+        let replay = preparation.as_ref().and_then(|input| input.replay());
+        let os_name = config::os_name(os);
+        if replay.is_some_and(|record| {
+            record.resolved_fields.get("os").and_then(Value::as_str) != Some(os_name)
+        }) {
+            return Err(bad(
+                "Regenerate the effective identity after changing the Camoufox profile OS",
+            )
+            .into());
+        }
         fs::create_dir_all(profile)?;
         let profile = fs::canonicalize(profile)?;
         let headless = input
@@ -307,242 +324,299 @@ impl Prepared {
                     .into(),
             );
         }
-        let mut display = None;
-        let mut host_gpu = None;
-        self.phase = "probe";
-        if !headless || os == config::host_os() {
-            fs::create_dir(scratch.join("probe"))?;
-            let mut probe_env = env.clone();
-            probe_env.remove("FONTCONFIG_FILE");
-            let probe_options = options::persistent(
-                json!({"user_data_dir":scratch.join("probe"),"executable_path":executable,
-                "headless":headless,"viewport":null,"env":probe_env})
-                .as_object()
-                .ok_or_else(|| bad("Camoufox probe options are invalid"))?,
-            )?;
-            let context = driver.open("camoufox", probe_options).await?;
-            self.probe = Some(context.clone());
-            let observation = tokio::time::timeout(Duration::from_secs(30), async {
-                let page = match context.pages().into_iter().next() {
-                    Some(page) => page,
-                    None => context.new_page().await?,
-                };
-                let expression =
-                    crate::page_runtime::expression(crate::page_runtime::Program::HostEnvironment);
-                let value = super::evaluate_raw(&page, &expression, &Value::Null, false).await?;
-                super::values::decode(&value).map_err(playwright_rs::Error::from)
-            })
-            .await;
-            if !self.cleanup_probe().await {
-                return Err(bad("Camoufox host probe did not close").into());
-            }
-            if let Ok(Ok(observed)) = observation {
-                if !headless
-                    && let (Some(width), Some(height)) =
-                        (observed["width"].as_i64(), observed["height"].as_i64())
-                {
-                    display = Some(config::Display { width, height });
-                }
-                if os == config::host_os()
-                    && let (Some(vendor), Some(renderer)) =
-                        (observed["gpu"][0].as_str(), observed["gpu"][1].as_str())
-                {
-                    host_gpu = Some((vendor.to_owned(), renderer.to_owned()));
-                }
-            }
-        }
-        self.phase = "model";
-        let model = if let Some(path) = std::env::var_os("NUMERA_CAMOUFOX_MODEL") {
-            Model::open(&PathBuf::from(path))?
-        } else {
-            Model::embedded()?
+        let generator_seed = preparation.as_ref().map(|input| input.generator_seed());
+        let from_record = |key| {
+            replay
+                .and_then(|record| record.resolved_fields.get(key))
+                .and_then(Value::as_object)
+                .cloned()
+                .ok_or_else(|| bad("Stored Camoufox identity fields are invalid"))
         };
-        let generated = model.generate(&BTreeMap::from([
-            ("browser".into(), "Firefox".into()),
-            (
-                "os".into(),
-                match os {
-                    Os::Windows => "Windows",
-                    Os::Macos => "macOS",
-                    Os::Linux => "Linux",
-                }
-                .into(),
-            ),
-        ]))?;
-        self.phase = "geometry";
-        let mut identity = config::from_fpgen(&generated, major)?;
-        if let Some(dpr) = generated["window"]
-            .get("devicePixelRatio")
-            .filter(|dpr| coherence::is_zoomed_ratio(dpr, os))
-        {
-            identity.insert("window.devicePixelRatio".into(), dpr.clone());
-            coherence::repair_device_pixel_ratio(&mut identity, os, None);
-        }
-        config::normalize(&mut identity, os, camoufox_host::cpu_count(), display);
-        let mut salt = [0; 8];
-        getrandom::fill(&mut salt).map_err(|_| bad("Camoufox identity entropy unavailable"))?;
-        let seed = config::identity_seed(&identity, u64::from_le_bytes(salt));
-        let native_fonts = os == config::host_os() && matches!(os, Os::Windows | Os::Macos);
-        let variant = os == Os::Windows
-            && std::env::var_os("WINDIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
-                .join("Fonts/SegUIVar.ttf")
-                .is_file();
-        self.phase = "catalogs";
-        let fonts = camoufox_identity::font_subset(os, seed, native_fonts, None, variant);
-        identity.insert("fonts".into(), json!(fonts));
-        let media = camoufox_identity::media_devices(os, seed);
-        identity.extend(
-            media
-                .as_object()
-                .ok_or_else(|| bad("Camoufox media data is invalid"))?
-                .clone(),
-        );
-        self.phase = "locale";
-        identity.extend(camoufox_geo::resolve(input).await?);
-        identity.extend(cpu_config);
-        let locale = identity
-            .get("locale:language")
-            .and_then(Value::as_str)
-            .map(|language| {
-                identity
-                    .get("locale:region")
-                    .and_then(Value::as_str)
-                    .map_or_else(
-                        || language.to_owned(),
-                        |region| format!("{language}-{region}"),
-                    )
-            });
-        identity.extend(
-            camoufox_identity::voice_config(os, seed, locale.as_deref())
-                .as_object()
-                .ok_or_else(|| bad("Camoufox voice data is invalid"))?
-                .clone(),
-        );
-        identity.insert("voices:blockIfNotDefined".into(), true.into());
-        self.phase = "webgl";
-        let gpus = camoufox_webgl::firefox_gpus(&model, os)?;
-        let known_host = host_gpu.as_ref().filter(|gpu| gpus.contains(gpu));
-        let cover_canvas = os != config::host_os() || (host_gpu.is_some() && known_host.is_none());
-        let mut webgl = camoufox_webgl::sample_for_cpu(
-            &model,
-            os,
-            identity.get("screen.width").and_then(Value::as_i64),
-            identity.get("screen.height").and_then(Value::as_i64),
-            identity
-                .get("navigator.hardwareConcurrency")
-                .and_then(Value::as_i64),
-            seed,
-            major,
-            known_host.map(|(v, r)| (v.as_str(), r.as_str())),
-            cpu.as_ref(),
-        )?;
-        let enable_webgl2 = webgl
-            .as_object_mut()
-            .ok_or_else(|| bad("Camoufox WebGL data is invalid"))?
-            .remove("webGl2Enabled")
-            .unwrap_or(false.into());
-        identity.extend(
-            webgl
-                .as_object()
-                .ok_or_else(|| bad("Camoufox WebGL data is invalid"))?
-                .clone(),
-        );
-        self.phase = "coherence";
-        if cpu_available {
-            if requested_cpu.is_some() && camoufox_cpu::conflict(&identity, os).is_some() {
-                return Err(
-                    bad("Camoufox requested CPU contradicts the generated hardware").into(),
-                );
-            }
-            camoufox_cpu::set_default(&mut identity, os, u64::from_le_bytes(salt));
-        }
-        let violations = coherence::apply(&mut identity, os, &cpu_keep);
-        if !violations.is_empty() {
-            return Err(bad("Camoufox generated an incoherent identity").into());
-        }
-        self.phase = "preferences";
-        let mut prefs = camoufox_geo::firefox_preferences(&identity);
-        prefs.extend(Map::from_iter([
-            ("webgl.enable-webgl2".into(), enable_webgl2),
-            ("webgl.force-enabled".into(), true.into()),
-            ("privacy.donottrackheader.enabled".into(), false.into()),
-            ("privacy.globalprivacycontrol.enabled".into(), false.into()),
-            (
-                "mousewheel.system_scroll_override.enabled".into(),
-                (os != Os::Macos).into(),
-            ),
-        ]));
-        let constants: Value =
-            serde_json::from_str(include_str!("camoufox-data/launcher-constants.json"))
-                .expect("Compiled Camoufox constants");
-        let win11 = fonts.is_empty()
-            || fonts.iter().any(|font| {
-                constants["windows11MarkerFonts"]
-                    .as_array()
-                    .is_some_and(|markers| {
-                        markers.iter().any(|marker| marker.as_str() == Some(font))
-                    })
-            });
-        prefs.insert(
-            "ui.useOverlayScrollbars".into(),
-            i32::from(os != Os::Windows || win11).into(),
-        );
-        if os == Os::Windows && config::host_os() != Os::Windows {
-            prefs.insert("javascript.options.use_ucrt_math".into(), true.into());
-            identity.insert("input:windowsKeyboard".into(), true.into());
-            prefs.extend(
-                constants["windowsBehaviourPrefs"]
+        let (mut identity, mut prefs) = if replay.is_some() {
+            (from_record("config")?, from_record("preferences")?)
+        } else {
+            let mut display = None;
+            let mut host_gpu = None;
+            self.phase = "probe";
+            if !headless || os == config::host_os() {
+                fs::create_dir(scratch.join("probe"))?;
+                let mut probe_env = env.clone();
+                probe_env.remove("FONTCONFIG_FILE");
+                let probe_options = options::persistent(
+                    json!({"user_data_dir":scratch.join("probe"),"executable_path":executable,
+                    "headless":headless,"viewport":null,"env":probe_env})
                     .as_object()
-                    .ok_or_else(|| bad("Camoufox behavior preferences are invalid"))?
-                    .clone(),
-            );
-            prefs.insert(
-                "widget.non-native-theme.scrollbar.style".into(),
-                if win11 { 5 } else { 4 }.into(),
-            );
-        }
-        if os == Os::Linux {
-            prefs.insert("gfx.font_rendering.fallback.async".into(), false.into());
-        }
-        if let Some(capacity) = camoufox_host::stock_disk_limit() {
-            prefs.insert(
-                "dom.quotaManager.temporaryStorage.fixedLimit".into(),
-                capacity.into(),
-            );
-        }
-        if cover_canvas {
-            prefs.insert("privacy.baselineFingerprintingProtection.overrides".into(), "+CanvasImageExtractionPrompt,+CanvasExtractionBeforeUserInputIsBlocked,+CanvasExtractionFromThirdPartiesIsBlocked".into());
-        }
-        let webgpu = os == Os::Windows
-            || (os == Os::Macos
-                && identity.get("webGl:vendor").and_then(Value::as_str) == Some("Apple"));
-        prefs.insert("dom.webgpu.enabled".into(), webgpu.into());
-        if webgpu {
-            let hardware_host =
-                known_host.is_some_and(|(_, r)| !coherence::is_software_renderer(Some(r)));
-            prefs.insert(
-                "gfx.blacklist.webgpu".into(),
-                if hardware_host { 1 } else { 4 }.into(),
-            );
-        }
-        if let Some(dpr) = identity
-            .get("window.devicePixelRatio")
-            .and_then(Value::as_f64)
-            .filter(|v| *v > 0.0)
-        {
-            prefs.insert("layout.css.devPixelsPerPx".into(), dpr.to_string().into());
-        }
-        if cpu_available {
-            if let Some(caller) = input.get("firefox_user_prefs").and_then(Value::as_object) {
-                for key in ["general.cpu_identity", "media.libvpx.realtime_only"] {
-                    if let Some(value) = caller.get(key) {
-                        prefs.insert(key.into(), value.clone());
+                    .ok_or_else(|| bad("Camoufox probe options are invalid"))?,
+                )?;
+                let context = driver.open("camoufox", probe_options).await?;
+                self.probe = Some(context.clone());
+                let observation = tokio::time::timeout(Duration::from_secs(30), async {
+                    let page = match context.pages().into_iter().next() {
+                        Some(page) => page,
+                        None => context.new_page().await?,
+                    };
+                    let expression = crate::page_runtime::expression(
+                        crate::page_runtime::Program::HostEnvironment,
+                    );
+                    let value =
+                        super::evaluate_raw(&page, &expression, &Value::Null, false).await?;
+                    super::values::decode(&value).map_err(playwright_rs::Error::from)
+                })
+                .await;
+                if !self.cleanup_probe().await {
+                    return Err(bad("Camoufox host probe did not close").into());
+                }
+                if let Ok(Ok(observed)) = observation {
+                    if !headless
+                        && let (Some(width), Some(height)) =
+                            (observed["width"].as_i64(), observed["height"].as_i64())
+                    {
+                        display = Some(config::Display { width, height });
+                    }
+                    if os == config::host_os()
+                        && let (Some(vendor), Some(renderer)) =
+                            (observed["gpu"][0].as_str(), observed["gpu"][1].as_str())
+                    {
+                        host_gpu = Some((vendor.to_owned(), renderer.to_owned()));
                     }
                 }
             }
-            camoufox_cpu::preferences(&identity, os, &mut prefs);
+            self.phase = "model";
+            let model = if let Some(path) = std::env::var_os("NUMERA_CAMOUFOX_MODEL") {
+                Model::open(&PathBuf::from(path))?
+            } else {
+                Model::embedded()?
+            };
+            let conditions = BTreeMap::from([
+                ("browser".into(), "Firefox".into()),
+                (
+                    "os".into(),
+                    match os {
+                        Os::Windows => "Windows",
+                        Os::Macos => "macOS",
+                        Os::Linux => "Linux",
+                    }
+                    .into(),
+                ),
+            ]);
+            let generated = match generator_seed {
+                Some(seed) => model.generate_seeded(&conditions, seed)?,
+                None => model.generate(&conditions)?,
+            };
+            self.phase = "geometry";
+            let mut identity = config::from_fpgen(&generated, major)?;
+            if let Some(dpr) = generated["window"]
+                .get("devicePixelRatio")
+                .filter(|dpr| coherence::is_zoomed_ratio(dpr, os))
+            {
+                identity.insert("window.devicePixelRatio".into(), dpr.clone());
+                coherence::repair_device_pixel_ratio(&mut identity, os, None);
+            }
+            config::normalize(&mut identity, os, camoufox_host::cpu_count(), display);
+            let salt = match generator_seed {
+                Some(seed) => seed,
+                None => {
+                    let mut salt = [0; 8];
+                    getrandom::fill(&mut salt)
+                        .map_err(|_| bad("Camoufox identity entropy unavailable"))?;
+                    u64::from_le_bytes(salt)
+                }
+            };
+            let seed = config::identity_seed(&identity, salt);
+            let native_fonts = os == config::host_os() && matches!(os, Os::Windows | Os::Macos);
+            let variant = os == Os::Windows
+                && std::env::var_os("WINDIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+                    .join("Fonts/SegUIVar.ttf")
+                    .is_file();
+            self.phase = "catalogs";
+            let fonts = camoufox_identity::font_subset(os, seed, native_fonts, None, variant);
+            identity.insert("fonts".into(), json!(fonts));
+            let media = camoufox_identity::media_devices(os, seed);
+            identity.extend(
+                media
+                    .as_object()
+                    .ok_or_else(|| bad("Camoufox media data is invalid"))?
+                    .clone(),
+            );
+            self.phase = "locale";
+            if generator_seed.is_some() {
+                if let Some(locale) = input
+                    .get("locale")
+                    .filter(|v| !v.is_null() && v.as_str() != Some(""))
+                {
+                    identity.extend(camoufox_geo::locale_config_at(locale, 0.5)?);
+                }
+            } else {
+                identity.extend(camoufox_geo::resolve(input).await?);
+            }
+            identity.extend(cpu_config);
+            let locale = identity
+                .get("locale:language")
+                .and_then(Value::as_str)
+                .map(|language| {
+                    identity
+                        .get("locale:region")
+                        .and_then(Value::as_str)
+                        .map_or_else(
+                            || language.to_owned(),
+                            |region| format!("{language}-{region}"),
+                        )
+                });
+            identity.extend(
+                camoufox_identity::voice_config(os, seed, locale.as_deref())
+                    .as_object()
+                    .ok_or_else(|| bad("Camoufox voice data is invalid"))?
+                    .clone(),
+            );
+            identity.insert("voices:blockIfNotDefined".into(), true.into());
+            self.phase = "webgl";
+            let gpus = camoufox_webgl::firefox_gpus(&model, os)?;
+            let known_host = host_gpu.as_ref().filter(|gpu| gpus.contains(gpu));
+            let cover_canvas =
+                os != config::host_os() || (host_gpu.is_some() && known_host.is_none());
+            let mut webgl = camoufox_webgl::sample_for_cpu(
+                &model,
+                os,
+                identity.get("screen.width").and_then(Value::as_i64),
+                identity.get("screen.height").and_then(Value::as_i64),
+                identity
+                    .get("navigator.hardwareConcurrency")
+                    .and_then(Value::as_i64),
+                seed,
+                major,
+                known_host.map(|(v, r)| (v.as_str(), r.as_str())),
+                cpu.as_ref(),
+            )?;
+            let enable_webgl2 = webgl
+                .as_object_mut()
+                .ok_or_else(|| bad("Camoufox WebGL data is invalid"))?
+                .remove("webGl2Enabled")
+                .unwrap_or(false.into());
+            identity.extend(
+                webgl
+                    .as_object()
+                    .ok_or_else(|| bad("Camoufox WebGL data is invalid"))?
+                    .clone(),
+            );
+            self.phase = "coherence";
+            if cpu_available {
+                if requested_cpu.is_some() && camoufox_cpu::conflict(&identity, os).is_some() {
+                    return Err(
+                        bad("Camoufox requested CPU contradicts the generated hardware").into(),
+                    );
+                }
+                camoufox_cpu::set_default(&mut identity, os, salt);
+            }
+            let violations = coherence::apply(&mut identity, os, &cpu_keep);
+            if !violations.is_empty() {
+                return Err(bad("Camoufox generated an incoherent identity").into());
+            }
+            self.phase = "preferences";
+            let mut prefs = camoufox_geo::firefox_preferences(&identity);
+            prefs.extend(Map::from_iter([
+                ("webgl.enable-webgl2".into(), enable_webgl2),
+                ("webgl.force-enabled".into(), true.into()),
+                ("privacy.donottrackheader.enabled".into(), false.into()),
+                ("privacy.globalprivacycontrol.enabled".into(), false.into()),
+                (
+                    "mousewheel.system_scroll_override.enabled".into(),
+                    (os != Os::Macos).into(),
+                ),
+            ]));
+            let constants: Value =
+                serde_json::from_str(include_str!("camoufox-data/launcher-constants.json"))
+                    .expect("Compiled Camoufox constants");
+            let win11 = fonts.is_empty()
+                || fonts.iter().any(|font| {
+                    constants["windows11MarkerFonts"]
+                        .as_array()
+                        .is_some_and(|markers| {
+                            markers.iter().any(|marker| marker.as_str() == Some(font))
+                        })
+                });
+            prefs.insert(
+                "ui.useOverlayScrollbars".into(),
+                i32::from(os != Os::Windows || win11).into(),
+            );
+            if os == Os::Windows && config::host_os() != Os::Windows {
+                prefs.insert("javascript.options.use_ucrt_math".into(), true.into());
+                identity.insert("input:windowsKeyboard".into(), true.into());
+                prefs.extend(
+                    constants["windowsBehaviourPrefs"]
+                        .as_object()
+                        .ok_or_else(|| bad("Camoufox behavior preferences are invalid"))?
+                        .clone(),
+                );
+                prefs.insert(
+                    "widget.non-native-theme.scrollbar.style".into(),
+                    if win11 { 5 } else { 4 }.into(),
+                );
+            }
+            if os == Os::Linux {
+                prefs.insert("gfx.font_rendering.fallback.async".into(), false.into());
+            }
+            if let Some(capacity) = camoufox_host::stock_disk_limit() {
+                prefs.insert(
+                    "dom.quotaManager.temporaryStorage.fixedLimit".into(),
+                    capacity.into(),
+                );
+            }
+            if cover_canvas {
+                prefs.insert("privacy.baselineFingerprintingProtection.overrides".into(), "+CanvasImageExtractionPrompt,+CanvasExtractionBeforeUserInputIsBlocked,+CanvasExtractionFromThirdPartiesIsBlocked".into());
+            }
+            let webgpu = os == Os::Windows
+                || (os == Os::Macos
+                    && identity.get("webGl:vendor").and_then(Value::as_str) == Some("Apple"));
+            prefs.insert("dom.webgpu.enabled".into(), webgpu.into());
+            if webgpu {
+                let hardware_host =
+                    known_host.is_some_and(|(_, r)| !coherence::is_software_renderer(Some(r)));
+                prefs.insert(
+                    "gfx.blacklist.webgpu".into(),
+                    if hardware_host { 1 } else { 4 }.into(),
+                );
+            }
+            if let Some(dpr) = identity
+                .get("window.devicePixelRatio")
+                .and_then(Value::as_f64)
+                .filter(|v| *v > 0.0)
+            {
+                prefs.insert("layout.css.devPixelsPerPx".into(), dpr.to_string().into());
+            }
+            if cpu_available {
+                if let Some(caller) = input.get("firefox_user_prefs").and_then(Value::as_object) {
+                    for key in ["general.cpu_identity", "media.libvpx.realtime_only"] {
+                        if let Some(value) = caller.get(key) {
+                            prefs.insert(key.into(), value.clone());
+                        }
+                    }
+                }
+                camoufox_cpu::preferences(&identity, os, &mut prefs);
+            }
+            (identity, prefs)
+        };
+        let stable = preparation.as_ref().filter(|_| replay.is_none()).map(|_| {
+            Map::from_iter([
+                ("os".into(), os_name.into()),
+                ("config".into(), Value::Object(identity.clone())),
+                ("preferences".into(), Value::Object(prefs.clone())),
+            ])
+        });
+        if preparation.is_some()
+            && input
+                .get("geoip")
+                .is_some_and(|v| !v.is_null() && *v != Value::Bool(false))
+        {
+            // The exit IP and current network policy do not belong in a backup.
+            let mut geo = input.clone();
+            geo.remove("locale");
+            geo.remove("config");
+            for (key, value) in camoufox_geo::resolve(&geo).await? {
+                identity.entry(key).or_insert(value);
+            }
+            prefs.extend(camoufox_geo::firefox_preferences(&identity));
         }
         self.phase = "addons";
         let mut addons = input.get("addons").map_or(Ok(Vec::new()), |v| {
@@ -600,6 +674,9 @@ impl Prepared {
                 .as_object()
                 .ok_or_else(|| bad("Camoufox launch options are invalid"))?,
         )?;
+        if let (Some(input), Some(fields)) = (preparation, stable) {
+            input.persist(fields)?;
+        }
         self.phase = "driver-launch";
         Ok(prepared)
     }

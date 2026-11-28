@@ -35,6 +35,11 @@ fn launch(state: &Profiles, id: &str, body: Map<String, Value>) -> Result<Respon
     if state.sessions.owns(id)? && state.sessions.running(id)? {
         return Ok(Json(decorate(state, record, now()?)?).into_response());
     }
+    if let Some(report) = super::profile_write::backend_report(&record, now()?)?
+        && !report.compatible
+    {
+        return Ok(super::profile_write::incompatible(&report));
+    }
     state.engine.materialize(id, now()?)?;
     let headless = match body.get("headless").filter(|value| !value.is_null()) {
         Some(value) => truth(value),
@@ -65,7 +70,8 @@ fn launch(state: &Profiles, id: &str, body: Map<String, Value>) -> Result<Respon
             });
     if let Err(error) = result {
         let status = match error.kind.as_str() {
-            "busy" => StatusCode::CONFLICT,
+            "busy" | "cancelled" => StatusCode::CONFLICT,
+            "incompatible" => StatusCode::UNPROCESSABLE_ENTITY,
             "locked" => StatusCode::LOCKED,
             "gone" => StatusCode::NOT_FOUND,
             _ => StatusCode::INTERNAL_SERVER_ERROR,

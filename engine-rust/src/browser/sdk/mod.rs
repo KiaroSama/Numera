@@ -140,10 +140,19 @@ pub fn launch_request(
     {
         return Err(io::Error::other("Persistent profile directory required"));
     }
+    let mut options = options.clone();
+    if family == "chromium" {
+        options::chromium_sandbox(&mut options)?;
+    } else if options.contains_key("chromiumSandbox") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Chromium sandbox option is not supported by Firefox",
+        ));
+    }
     Ok(LaunchRequest {
         family,
         method: "launchPersistentContext",
-        options: Value::Object(options.clone()),
+        options: Value::Object(options),
     })
 }
 
@@ -174,6 +183,7 @@ fn operation(request: &Value) -> &'static str {
         Some("evaluate") => "evaluate",
         Some("inspect") => "inspect",
         Some("page-action") => "page-action",
+        Some("html-snapshot") => "html-snapshot",
         Some("cookies-read") => "cookies-read",
         Some("cookies-clear") => "cookies-clear",
         Some("cookies-add") => "cookies-add",
@@ -427,6 +437,7 @@ impl Worker {
                 let raw = evaluate_raw(page, &expression, &Value::Null, self.patchright).await?;
                 Ok(values::decode(&raw)?)
             }
+            "html-snapshot" => page_automation::html_snapshot(page, request).await,
             "page-action" if self.qa_supported => {
                 self.page_qa.execute(context, page, request).await
             }

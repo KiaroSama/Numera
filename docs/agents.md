@@ -1,6 +1,6 @@
 # Using Numera Browser without a GUI
 
-In Numera Browser 0.37.0, `numera-engine` runs the Rust CLI, MCP server and Axum HTTP API. Use the CLI for a single command, the HTTP API for the same service the dashboard uses, or MCP for tools that expose input schemas. Both standalone and server modes can use the same data root; do not run two sessions against the same profile.
+In Numera Browser 0.38.0, `numera-engine` runs the Rust CLI, MCP server and Axum HTTP API. Use the CLI for a single command, the HTTP API for the same service the dashboard uses, or MCP for tools that expose input schemas. Both standalone and server modes can use the same data root; do not run two sessions against the same profile.
 
 ## Structured CLI output
 
@@ -46,10 +46,10 @@ numera-engine --data-dir ./qa-data serve --port 8787
 curl --fail --silent --show-error http://127.0.0.1:8787/api/ready
 ```
 
-A 0.37.0 server with authentication enabled returns:
+A 0.38.0 server with authentication enabled returns:
 
 ```json
-{"ok": true, "service": "numera-browser", "version": "0.37.0", "authRequired": true}
+{"ok": true, "service": "numera-browser", "version": "0.38.0", "authRequired": true}
 ```
 
 `/api/ready` does not require a token and does not return profile data. `/api/health` requires authentication when the server is locked. Set `NUMERA_API_TOKEN` in the server environment, or use `numera-engine token create <name>` against the server's data root to mint a named token. Numera shows the token once and stores only its hash. Use `token list` and `token revoke <id>` to manage named credentials. Send them as `Authorization: Bearer <token>`. The HTTP MCP endpoint requires a valid bearer even if the other API routes are unlocked.
@@ -64,6 +64,14 @@ Axum serves the OpenAPI document at `/openapi.json` and its interactive view at 
 - Profile writes validate types and reject unknown client fields in Rust. Handle `422` for invalid input, `404` for an unknown profile, `409` for a busy session or conflicting profile state, and `423` when the vault cannot unlock a required secret. A missing or invalid credential returns `401` on protected routes.
 - `GET` and `POST /api/profiles/{pid}/cookies` read and import cookies. `GET /api/profiles/{id}/cookies/export` downloads an export. There is no shared cookie jar endpoint.
 - The CLI and API share folder and profile storage. Folder deletion reassigns profiles; it does not delete them. Use the profile ID in HTTP paths and a name or ID in the CLI where help says `<ref>`.
+
+### Workflows, capabilities and extraction
+
+- `GET /api/workflows` lists saved definitions; `POST /api/workflows` saves one. Run a definition with `POST /api/workflows/{id}/run`. For extraction workflows, send `{"background":true}` to receive a run ID before completion. Use `GET /api/workflows/runs` for persisted history and `POST /api/workflows/runs/{run_id}/cancel` to request cancellation.
+- Read the aggregate `outcome`, not just the fact that the run ended: `succeeded`, `partial`, `failed`, `cancelled` or `outcome_unknown`. The CLI exit codes are `0`, `3`, `1`, `130` and `4`, respectively. A cancellation request is not proof that work has stopped.
+- `GET /api/profiles/{id}/capabilities` reports requested and effective settings and flags saved profiles that need migration. `GET /api/profiles/{id}/effective-identity` reads persisted Camoufox identity metadata. `POST /api/profiles/{id}/effective-identity/regenerate` queues regeneration; an active profile can return `409`. Treat raw identity records as private.
+- `GET /api/integrations/scrapling/status` reports the optional worker's availability and versions. `POST /api/integrations/scrapling/extract` accepts an authorized open profile page with the exact origin and a CSS selector. The result can be truncated; do not assume the preview is a complete export.
+- `GET /api/providers/numera-core-v2` reports `missing`, `incompatible` or `installed` for the NCB-2 contract. There is no implied browser installation or fallback to another backend.
 
 ## MCP
 

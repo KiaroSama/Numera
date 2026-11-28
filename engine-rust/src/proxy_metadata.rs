@@ -93,10 +93,18 @@ pub(crate) fn profile_entry(proxy: &crate::proxy::Proxy) -> io::Result<Value> {
     let url = Url::parse(&server)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Profile proxy URL is invalid"))?;
     let kind = match url.scheme() {
-        "socks" | "socks5" | "socks5h" => "SOCKS5",
+        "socks5" => "SOCKS5",
+        "socks" | "socks5h" => "SOCKS5H",
         "socks4" => "SOCKS4",
+        "socks4a" => "SOCKS4A",
         "https" => "HTTPS",
-        _ => "HTTP",
+        "http" => "HTTP",
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Unsupported profile proxy transport",
+            ));
+        }
     };
     let authority = server
         .split_once("://")
@@ -125,7 +133,6 @@ pub(crate) fn profile_entry(proxy: &crate::proxy::Proxy) -> io::Result<Value> {
         .unwrap_or("")
         .trim_start_matches('[')
         .trim_end_matches(']');
-    let record = proxy.to_record();
-    Ok(json!({"type":kind,"host":host,"port":port,
-        "user":record["username"],"pass":record["password"]}))
+    let (user, password) = crate::network::relay::credentials(proxy, &url)?;
+    Ok(json!({"type":kind,"host":host,"port":port,"user":user,"pass":password}))
 }

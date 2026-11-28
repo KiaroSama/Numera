@@ -12,7 +12,7 @@ Select a completed [GitHub Release](https://github.com/KiaroSama/Numera-Browser/
 2. Choose the signed MSI for your CPU. From the download directory in PowerShell 7, substitute the filename as needed:
 
    ```powershell
-   $msi = Get-Item -LiteralPath '.\numera-browser-0.37.0-windows-x64.msi'
+   $msi = Get-Item -LiteralPath '.\numera-browser-0.38.0-windows-x64.msi'
    Get-AuthenticodeSignature -LiteralPath $msi.FullName
    msiexec.exe /i $msi.FullName
    ```
@@ -25,10 +25,10 @@ Select a completed [GitHub Release](https://github.com/KiaroSama/Numera-Browser/
 Linux desktop packages need WebKitGTK 4.1, GTK 3 and the installed browser's system libraries. Check your distribution's package names and version support.
 
 ```bash
-sudo apt install ./numera-browser-0.37.0-linux-x64.deb
+sudo apt install ./numera-browser-0.38.0-linux-x64.deb
 # Or, for AppImage:
-chmod +x ./numera-browser-0.37.0-linux-x64.AppImage
-./numera-browser-0.37.0-linux-x64.AppImage
+chmod +x ./numera-browser-0.38.0-linux-x64.AppImage
+./numera-browser-0.38.0-linux-x64.AppImage
 ```
 
 ### Portable desktop
@@ -46,7 +46,13 @@ Full x64 desktop packages bundle the reviewed Playwright, Patchright and Camoufo
 3. Launch it from **Profiles**. Close or stop the session before editing resources that require exclusive profile ownership.
 4. Open **Settings → Software updates** to check, review a target, approve its download and separately approve installation/restart. See [update safety](updates.md).
 
-`playwright` is the initial default. Explicit engine choices on profile creation or engine-changing edits can update the persisted default; an unrelated notes edit does not. Use Settings or `numera-engine default-engine` to set it deliberately.
+`playwright` is the initial default. Choosing an engine while creating a profile or changing its engine can update the default. A notes edit leaves it alone. Use Settings or `numera-engine default-engine` to set it deliberately.
+
+On Windows, the native titlebar follows the light or dark theme you pick in the desktop dashboard. In a standalone browser, the toggle changes the page only.
+
+### Optional Scrapling extraction
+
+Open **Engines > Scrapling** to check runtime versions and manage Scrapling updates separately from application updates. This optional Python worker requires Python 3.11 or later for installation. To extract, open an authorized page in a running profile, then enter the page's exact origin and a CSS selector in the Scrapling panel. The preview shows bounded results. Use **Workflows** to save extraction steps and see run history.
 
 ### Data and backups
 
@@ -164,7 +170,7 @@ compatible vendor resources separately if you need to launch browsers.
 PowerShell 7:
 
 ```powershell
-Expand-Archive -LiteralPath '.\numera-browser-cli-0.37.0-windows-x64.zip' -DestinationPath '.\numera-cli'
+Expand-Archive -LiteralPath '.\numera-browser-cli-0.38.0-windows-x64.zip' -DestinationPath '.\numera-cli'
 Set-Location -LiteralPath '.\numera-cli'
 .\numera-engine.exe --help
 .\numera-engine.exe --data-dir .\numera-data serve --host 127.0.0.1 --port 8787
@@ -174,7 +180,7 @@ Bash:
 
 ```bash
 mkdir -p ./numera-cli
-tar -xzf ./numera-browser-cli-0.37.0-linux-x64.tar.gz -C ./numera-cli
+tar -xzf ./numera-browser-cli-0.38.0-linux-x64.tar.gz -C ./numera-cli
 cd ./numera-cli
 ./numera-engine --help
 ./numera-engine --data-dir ./numera-data serve --host 127.0.0.1 --port 8787
@@ -212,6 +218,7 @@ Containers and source checkouts use their own deployment process.
 | `--data-dir` / `NUMERA_DATA_DIR` | Explicit data-root selection; confirm the resolved path in Storage. |
 | `NUMERA_API_TOKEN` | Bearer authentication. A non-loopback bind requires authentication. Named revocable tokens can also be managed in Settings. |
 | `NUMERA_ALLOWED_ORIGINS` | Additional browser origins allowed to call the API, one per line. |
+| `NUMERA_HTTPS_PROXY_CA_PEM` | Path to an optional PEM CA bundle for TLS to an `https://` upstream proxy. Set it on the manager process. The relay checks the proxy certificate and refuses the connection if TLS fails. |
 | `PLAYWRIGHT_BROWSERS_PATH` and backend-specific overrides | User-managed browser resources; outside managed replacement. |
 | `--verbose` | Additional runtime diagnostics; see the engine's logging documentation. |
 

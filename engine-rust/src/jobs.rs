@@ -61,6 +61,19 @@ pub fn decorate(
         };
         record.insert("state".into(), state.into());
     }
+    if record.get("command").and_then(Value::as_str) == Some("workflow")
+        && !record.contains_key("outcome")
+    {
+        use crate::browser::workflows::WorkflowOutcome;
+        let outcome = match record.get("state").and_then(Value::as_str) {
+            Some("lost") => Some(WorkflowOutcome::OutcomeUnknown),
+            Some("stopped") => Some(WorkflowOutcome::Cancelled),
+            _ => None,
+        };
+        if let Some(outcome) = outcome {
+            record.insert("outcome".into(), json!(outcome));
+        }
+    }
     if survivors {
         record.insert("orphaned".into(), true.into());
     }
@@ -102,6 +115,38 @@ fn read(path: &Path) -> io::Result<Map<String, Value>> {
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default())
 }
+#[derive(serde::Serialize)]
+pub(crate) struct JobSummary<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) argv: &'a Value,
+    pub(crate) command: &'a Value,
+    pub(crate) profile: &'a Value,
+    pub(crate) log: PathBuf,
+    pub(crate) started: &'a Value,
+    pub(crate) units: PathBuf,
+}
+
+impl JobSummary<'_> {
+    pub(crate) fn from_launch<'a>(id: &'a str, request: &'a Value, path: &Path) -> JobSummary<'a> {
+        JobSummary {
+            id,
+            argv: &request["argv"],
+            command: &request["command"],
+            profile: &request["profile"],
+            log: path.with_extension("log"),
+            started: &request["started"],
+            units: path.with_extension("units"),
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+struct JobResult {
+    state: &'static str,
+    exit: i32,
+    finished: f64,
+}
+
 pub struct JobStore {
     pub(crate) root: PathBuf,
 }
@@ -181,7 +226,7 @@ impl JobStore {
             // though the recorded supervisor has now exited. Reread only the
             // outcome, retaining the identity used for all liveness checks.
             let latest = read(&self.path(id)?.with_extension("exit"))?;
-            for field in ["state", "exit", "finished"] {
+            for field in ["state", "exit", "finished", "outcome"] {
                 if let Some(value) = latest.get(field) {
                     record.insert(field.into(), value.clone());
                 }
@@ -220,12 +265,29 @@ impl JobStore {
         }
         let path = self.path(id)?.with_extension("exit");
         let mut outcome = read(&path)?;
-        outcome.extend(
-            json!({"state":if code==0{"done"}else{"failed"},"exit":code,"finished":now})
-                .as_object()
-                .cloned()
-                .ok_or_else(|| io::Error::other("Job outcome shape missing"))?,
-        );
+        let result = serde_json::to_value(JobResult {
+            state: if code == 0 { "done" } else { "failed" },
+            exit: code,
+            finished: now,
+        })
+        .map_err(io::Error::other)?;
+        if let Value::Object(result) = result {
+            outcome.extend(result);
+        }
+        if self
+            .record(id)?
+            .is_some_and(|record| record.get("command").and_then(Value::as_str) == Some("workflow"))
+        {
+            use crate::browser::workflows::WorkflowOutcome;
+            let workflow = match code {
+                0 => WorkflowOutcome::Succeeded,
+                1 | 2 => WorkflowOutcome::Failed,
+                3 => WorkflowOutcome::Partial,
+                130 => WorkflowOutcome::Cancelled,
+                _ => WorkflowOutcome::OutcomeUnknown,
+            };
+            outcome.insert("outcome".into(), json!(workflow));
+        }
         write_json(&path, &Value::Object(outcome))
     }
 }

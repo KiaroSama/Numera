@@ -75,6 +75,10 @@ pub(super) fn update_controls(a: &App) -> String {
     let channel = s(&a.release_status, "channel");
     if !channel.is_empty() {
         out.push_str(r#"<div role="status" class="ps-release-result">"#);
+        let message = s(&a.release_status, "message");
+        if !message.is_empty() {
+            out.push_str(&hint(message));
+        }
         if channel != "browsers" {
             out.push_str(&version_status("App", &a.release_status["app"]));
             if a.release_status["app"]["update_available"] == true
@@ -189,8 +193,10 @@ fn version_status(label: &str, value: &Value) -> String {
     };
     let status = if value["update_available"] == true {
         format!("{} available", s(value, "latest"))
+    } else if value["update_available"] == false {
+        "No installable update reported".into()
     } else {
-        "No update reported".into()
+        "Update availability not checked".into()
     };
     hint(&format!("{label}: {version} installed. {status}."))
 }

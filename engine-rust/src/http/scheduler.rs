@@ -118,9 +118,11 @@ fn tick(state: &Profiles) -> Result<(), RepoError> {
             }
             Ok(())
         })();
-        if let Err(error) = result
-            && let Some(id) = id
-        {
+        if let Err(error) = result {
+            if ScheduleStore::is_corruption(&error) {
+                return Err(error);
+            }
+            let Some(id) = id else { continue };
             release_failed(&schedules, id, claimed, unsettled);
             let safe = error
                 .to_string()

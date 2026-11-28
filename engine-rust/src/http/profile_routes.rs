@@ -229,14 +229,24 @@ pub(super) fn decorate(state: &Profiles, mut profile: Value, now: f64) -> Result
     let id = profile["id"]
         .as_str()
         .ok_or_else(|| RepoError::InvalidRecord("Stored profile ID is not text".into()))?;
-    let running = state.sessions.running(id)?;
-    let label = if running {
-        "now".into()
-    } else {
+    let status = state.sessions.profile_status(id)?;
+    let label = if status == "stopped" {
         relative_time(&profile["_last_active"], now)?
+    } else {
+        "now".into()
     };
-    profile["status"] = if running { "running" } else { "stopped" }.into();
+    profile["status"] = status.into();
     profile["lastActive"] = label.into();
+    let requested_os = profile["os"].as_str().unwrap_or("Windows");
+    if profile["engine"] == "camoufox"
+        && !matches!(requested_os, "Windows" | "windows" | "macOS" | "Linux")
+        && let Some(report) = super::profile_write::backend_report(&profile, now)?
+        && !report.compatible
+    {
+        profile["migration_status"] =
+            serde_json::to_value(report.migration_status).map_err(io::Error::other)?;
+        profile["capability_report"] = serde_json::to_value(report).map_err(io::Error::other)?;
+    }
     Ok(profile)
 }
 fn current_time() -> io::Result<f64> {

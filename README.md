@@ -23,7 +23,7 @@
 
 </div>
 
-Numera Browser is a local browser profile manager. Version 0.37.0 has a Rust engine, CLI,
+Numera Browser is a local browser profile manager. Version 0.38.0 has a Rust engine, CLI,
 Axum HTTP API, MCP server and Rust/WASM dashboard in a Tauri desktop window. It runs
 compatible Chromium or Firefox builds through the selected browser driver.
 
@@ -36,7 +36,8 @@ compatible Chromium or Firefox builds through the selected browser driver.
 | Batch work and migration | Create, edit, launch or stop multiple profiles in the dashboard. Import GoLogin, AdsPower and Multilogin JSON exports. Import and export cookies, with JSON and Netscape export formats. |
 | Credential storage | The optional encrypted vault protects stored secrets such as proxy passwords. Cookie exports and profile backups still need private storage. |
 | Browser drivers | Playwright, Patchright, Camoufox and Cloak have separate registrations in the Rust `DriverRegistry`. |
-| Desktop and updates | The dashboard has light and dark themes and respects reduced motion. Signed portable app updates can include matched browser updates; preferences control automatic installation. |
+| Desktop and updates | The native Windows titlebar follows the dashboard's light or dark theme. Signed portable app updates can include matched browser updates. |
+| Extraction and workflows | The optional Scrapling worker extracts from authorized open pages. Save extraction workflows, cancel active runs and review their outcomes in the dashboard. |
 
 ## Install
 
@@ -60,17 +61,17 @@ On Windows, the signed MSI is the primary installer. For example, in PowerShell 
 run this after verifying the matching download:
 
 ```powershell
-$msi = Get-Item -LiteralPath '.\numera-browser-0.37.0-windows-x64.msi'
+$msi = Get-Item -LiteralPath '.\numera-browser-0.38.0-windows-x64.msi'
 msiexec.exe /i $msi.FullName
 ```
 
 On Linux, use the package manager for the DEB, or make the AppImage executable:
 
 ```bash
-sudo apt install ./numera-browser-0.37.0-linux-x64.deb
+sudo apt install ./numera-browser-0.38.0-linux-x64.deb
 # Or, for AppImage:
-chmod +x ./numera-browser-0.37.0-linux-x64.AppImage
-./numera-browser-0.37.0-linux-x64.AppImage
+chmod +x ./numera-browser-0.38.0-linux-x64.AppImage
+./numera-browser-0.38.0-linux-x64.AppImage
 ```
 
 For a portable ZIP, extract the whole `Numera Browser` directory and leave the
@@ -264,6 +265,7 @@ both against the same profile while it is in use.
 | `NUMERA_APP_DIR` | Application resource root; by default the engine uses its executable's directory. |
 | `NUMERA_API_TOKEN` | Server bearer credential; the loopback MCP bridge can read it too. |
 | `NUMERA_ALLOWED_ORIGINS` | Additional browser origins, one per line. Same-origin clients do not need it. |
+| `NUMERA_HTTPS_PROXY_CA_PEM` | Path to a PEM CA bundle for an HTTPS upstream proxy that uses a private CA. This adds trust for proxy TLS; it does not disable certificate or hostname verification. |
 | `NUMERA_PASSWORD` | Vault master password for noninteractive use. Keep it in a private environment. |
 | `CLOAKBROWSER_CACHE_DIR` | CloakBrowser cache location. |
 | `CLOAKBROWSER_LICENSE_KEY` | Vendor license key for CloakBrowser where required. |
@@ -287,7 +289,10 @@ Full x64 desktop packages include reviewed browser resources; ARM64 desktop pack
 explicit consent, a license and access to the selected vendor generation.
 
 `DriverRegistry` selects a backend; `BrowserEngineProvider` defines the engine
-and update interface. The planned Numera Core Browser is outside this release.
+and update interface. Camoufox supports desktop profiles, and the profile editor
+flags saved Android or mobile settings that need migration. The Engines view
+reports the `numera_core_v2` (NCB-2) provider status. The NCB-2 contract does not
+ship a separate Numera Core Browser executable or substitute a legacy backend.
 
 ## Data and updates
 
@@ -300,7 +305,8 @@ control what can update automatically. The updater verifies signed metadata,
 defers while owned work is active or uncertain, and leaves the `data/` directory
 alone. See [updates and signature verification](docs/updates.md) for supported
 feeds, manual approval, recovery and the distinction between a release download
-and an updater-compatible generation.
+and an updater-compatible generation. Scrapling has its own updater and can be
+checked or updated from **Engines** without replacing the app or browser cores.
 
 ## Releases & Tags
 

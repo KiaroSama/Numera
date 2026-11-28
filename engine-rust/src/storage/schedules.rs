@@ -13,10 +13,39 @@ const OWNED: &[&str] = &[
     "claimedAt",
 ];
 
+#[derive(Debug)]
+pub enum ScheduleStoreError {
+    Corrupted { path: PathBuf, reason: String },
+}
+impl std::fmt::Display for ScheduleStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Corrupted { path, reason } => write!(
+                f,
+                "Schedule file {path:?} is corrupted: {reason}; nothing was written"
+            ),
+        }
+    }
+}
+impl std::error::Error for ScheduleStoreError {}
+
 pub struct ScheduleStore {
     path: PathBuf,
 }
 impl ScheduleStore {
+    fn corrupted(&self, reason: impl Into<String>) -> RepoError {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            ScheduleStoreError::Corrupted {
+                path: self.path.clone(),
+                reason: reason.into(),
+            },
+        )
+        .into()
+    }
+    pub(crate) fn is_corruption(error: &RepoError) -> bool {
+        matches!(error, RepoError::Io(error) if error.get_ref().is_some_and(|cause| cause.is::<ScheduleStoreError>()))
+    }
     pub fn new(root: PathBuf) -> Self {
         Self {
             path: root.join("schedules.json"),
@@ -28,21 +57,17 @@ impl ScheduleStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error.into()),
         };
-        let text = std::str::from_utf8(&bytes).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Stored schedules are not UTF-8; nothing was written",
-            )
-        })?;
-        let value = match serde_json::from_str::<Value>(text) {
-            Ok(value) => value,
-            Err(_) => return Ok(Vec::new()),
-        };
-        value.as_array().cloned().ok_or_else(|| {
-            RepoError::InvalidRecord(
-                "Stored schedules are not an array; nothing was written".into(),
-            )
-        })
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| self.corrupted("stored schedules are not UTF-8"))?;
+        match serde_json::from_str::<Value>(text) {
+            Ok(Value::Array(rows)) => Ok(rows),
+            Ok(_) => Err(self.corrupted("stored schedules are not an array")),
+            Err(error) => Err(self.corrupted(format!(
+                "invalid JSON at line {}, column {}",
+                error.line(),
+                error.column()
+            ))),
+        }
     }
     pub fn add(
         &self,

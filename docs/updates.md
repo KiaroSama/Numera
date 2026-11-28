@@ -4,12 +4,14 @@
 
 The updater handles complete, signed portable release generations. A generation contains the shell, Rust manager, browser worker, dashboard and notices. Available browser resources vary by platform. Source checkouts, containers, installer-based deployments and CLI-only archives update through their own installation routes.
 
-`numera-engine update config` reads or changes local update preferences. Standalone
-`update check` reports `state: unavailable`, `checked: false`, unknown remote
-versions, and exit code `1`; it does not discover or authenticate releases. Use
-the portable desktop's Software updates screen for a signed remote check.
-`update apply` also requires the desktop updater bridge or the verified local
-release installer. These commands do not bypass download or restart approval.
+`numera-engine update config` reads or changes local update preferences. In 0.38.0,
+CLI and HTTP checks use the same authenticated loopback desktop bridge. Without
+that bridge, a check reports `unavailable` and `checked: false`; remote versions
+are unknown. A signed check distinguishes `available`, `current` and
+`incompatible`. If the desktop cannot retrieve or authenticate the metadata, it
+reports `failed_check`. Neither `incompatible` nor `failed_check` grants an
+installable offer. `update apply` still requires the desktop bridge or a verified
+local release installer. Download and restart approval continue to apply.
 
 The [Rust verification record](rust-rewrite.md) tracks CI acceptance. Published portable releases carry the signed manifests and artifacts described below.
 
@@ -26,9 +28,13 @@ Keep enough writable space for the archive, expanded files and rollback. Managed
 
 ### Browser updates
 
-The manager tracks the driver and browser versions bundled with each portable release. A manager update can also update these matched binaries. Explicit external browser paths remain user-managed. Numera Core Browser is planned as a separate runtime, as described in the [architecture](architecture.md#product-and-runtime-boundary).
+The manager tracks the driver and browser versions bundled with each portable release. A manager update can also update these matched binaries. Explicit external browser paths remain user-managed. The `numera_core_v2` provider reports NCB-2 compatibility separately; this release does not supply a Numera Core Browser binary. See the [architecture](architecture.md#product-and-runtime-boundary).
 
 CloakBrowser's proprietary browser binary is not redistributed. First acquisition is a separate approved vendor operation. The wrapper's background mutation is suppressed; missing resources do not grant implicit download consent. Free-key/latest-only or otherwise unsupported vendor version contracts cannot be advertised as an exact tested pin. Existing permitted local overrides remain user-managed.
+
+### Scrapling updates
+
+Scrapling is an optional extraction worker with its own update controls in **Engines**. **Check for updates** reads metadata without installing. **Update now** verifies the selected runtime and checks its health before switching the active version. In-flight extraction keeps its original runtime, and a failed runtime health check can restore the known-good version. The **Automatic updates** preference applies to Scrapling only.
 
 ## What is signed
 
@@ -92,7 +98,7 @@ Bash:
 
 ```bash
 set -euo pipefail
-asset=numera-browser-0.37.0-linux-x64-portable.zip
+asset=numera-browser-0.38.0-linux-x64-portable.zip
 openssl x509 -in code-signing-cert.pem -pubkey -noout -out trusted-publisher-key.pem
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature SHA256SUMS.sig SHA256SUMS
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature "$asset.sig" "$asset"
@@ -102,7 +108,7 @@ awk -v asset="$asset" '$2 == asset { print }' SHA256SUMS | sha256sum --check --s
 PowerShell 7 (with OpenSSL on `PATH`):
 
 ```powershell
-$asset = 'numera-browser-0.37.0-windows-x64.msi'
+$asset = 'numera-browser-0.38.0-windows-x64.msi'
 openssl x509 -in code-signing-cert.pem -pubkey -noout -out trusted-publisher-key.pem
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the trusted certificate' }
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature SHA256SUMS.sig SHA256SUMS

@@ -27,6 +27,7 @@ pub(super) fn primary() -> Vec<Command> {
             leaf("clear", "Forget the jobs that have finished"),
         ]),
         leaf("engines", "List available launch engines")
+            .subcommand(leaf("status", "Show the Numera Core v2 provider status"))
             .arg(flag("cloak_offer", "cloak-offer", "Show the local Cloak acquisition target without downloading"))
             .arg(option("acquire_cloak", "acquire-cloak", "Acquire only the exact Cloak offer previously shown"))
             .arg(flag("approve", "approve", "Explicitly approve this exact browser acquisition")),

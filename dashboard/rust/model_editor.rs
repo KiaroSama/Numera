@@ -9,6 +9,8 @@ pub struct Editor {
     pub message: String,
     pub saving: bool,
     pub probe: Value,
+    pub capabilities: Option<Result<Value, String>>,
+    pub identity: Option<Result<Value, String>>,
 }
 impl Editor {
     pub fn new(p: Value) -> Self {

@@ -22,6 +22,7 @@ pub fn start() -> Result<(), JsValue> {
             .get_item("ps-theme")
             .ok()
             .flatten()
+            .filter(|theme| theme == "light" || theme == "dark")
             .unwrap_or_else(|| "dark".into());
     }
     let bridge = Reflect::get(window().as_ref(), &JsValue::from_str("__NUMERA_UPDATES__"))
@@ -34,6 +35,7 @@ pub fn start() -> Result<(), JsValue> {
         controllers: vec![],
         update_sequence: 0,
         update_controller: None,
+        theme_syncing: false,
         timer_callbacks: vec![],
         startup_error: None,
         last_poll: js_sys::Date::now(),
@@ -191,16 +193,16 @@ pub fn start() -> Result<(), JsValue> {
         }
     });
     listen(window().into(), "numera-updates-ready", move |_| {
-        if snapshot().update_bridge.is_none()
-            && let Ok(v) = Reflect::get(window().as_ref(), &JsValue::from_str("__NUMERA_UPDATES__"))
-        {
+        if let Ok(v) = Reflect::get(window().as_ref(), &JsValue::from_str("__NUMERA_UPDATES__")) {
             change(|a| a.update_bridge = js_value(&v).and_then(|v| updates::bridge(&v)));
+            sync_native_theme();
             spawn_local(async {
                 let _ = run_update("status", "").await;
             });
         }
     });
     draw();
+    sync_native_theme();
     spawn_local(async {
         connect(false).await;
     });
@@ -246,6 +248,9 @@ pub fn start() -> Result<(), JsValue> {
             runtime().borrow_mut().last_poll = js_sys::Date::now();
             spawn_local(async {
                 let _ = refresh().await;
+                if alive() && snapshot().view == "workflows" && !snapshot().busy {
+                    parity::load_runs().await;
+                }
                 if alive() {
                     draw();
                 }

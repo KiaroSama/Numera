@@ -122,7 +122,7 @@ impl Default for UpdatePreferences {
 }
 #[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Channel {
+pub(crate) enum Channel {
     App,
     Browsers,
     #[default]
@@ -299,23 +299,73 @@ async fn check(Extension(desktop): Extension<Arc<Desktop>>, request: Request) ->
             "Update channel must be app, browsers or all",
         );
     };
+    let (status, value) = check_desktop(&desktop, channel).await;
+    (status, Json(value)).into_response()
+}
+
+pub(crate) fn cli_check(channel: &str) -> io::Result<Value> {
+    let channel = match channel {
+        "all" => Channel::All,
+        "app" => Channel::App,
+        "browsers" => Channel::Browsers,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Unknown update channel",
+            ));
+        }
+    };
+    let desktop = Desktop::new(std::env::var("NUMERA_UPDATE_TOKEN").unwrap_or_default());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    Ok(rt.block_on(check_desktop(&desktop, channel)).1)
+}
+
+async fn check_desktop(desktop: &Desktop, channel: Channel) -> (StatusCode, Value) {
     let end = tokio::time::Instant::now() + Duration::from_secs(95);
     let mut refresh = true;
     loop {
-        match desktop.call("check", &json!({"channel":channel,"refresh":refresh})).await {
-            Ok((status, value)) if value["state"] != "checking" || tokio::time::Instant::now() >= end => {
-                return (status, Json(value)).into_response();
+        match desktop
+            .call("check", &json!({"channel":channel,"refresh":refresh}))
+            .await
+        {
+            Ok((status, mut value)) if value["state"] != "checking" => {
+                let state =
+                    match value["state"].as_str() {
+                        Some(
+                            state @ ("current" | "available" | "incompatible" | "unavailable"),
+                        ) if status.is_success() => state,
+                        _ => "failed_check",
+                    };
+                if !value.is_object() {
+                    return check_failure(channel, StatusCode::BAD_GATEWAY);
+                }
+                let checked = matches!(state, "current" | "available" | "incompatible");
+                value["state"] = state.into();
+                value["checked"] = checked.into();
+                return (status, value);
             }
-            Ok(_) => {
+            Ok(_) if tokio::time::Instant::now() < end => {
                 refresh = false;
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
-            Err(status) => return (status, Json(json!({"channel":channel,
-                "app":(channel != Channel::Browsers).then(|| json!({"current":env!("CARGO_PKG_VERSION"),
-                    "latest":null,"update_available":false,"verified":false,"notes":null})),
-                "browsers":[],"state":"unavailable","message":"Signed update checks require the local desktop."}))).into_response(),
+            Ok(_) => return check_failure(channel, StatusCode::GATEWAY_TIMEOUT),
+            Err(status) => return check_failure(channel, status),
         }
     }
+}
+
+fn check_failure(channel: Channel, status: StatusCode) -> (StatusCode, Value) {
+    let unavailable = status == StatusCode::SERVICE_UNAVAILABLE;
+    (
+        status,
+        json!({"ok":false,"checked":false,"channel":channel,
+        "app":(channel != Channel::Browsers).then(|| json!({"current":env!("CARGO_PKG_VERSION"),
+            "latest":null,"update_available":null,"verified":false,"notes":null})),
+        "browsers":[],"state":if unavailable {"unavailable"} else {"failed_check"},
+        "message":if unavailable {"No remote check was performed. Signed checks require the local desktop."} else {"The desktop did not return a verified update check."}}),
+    )
 }
 async fn apply(
     State(state): State<Arc<Updates>>,
@@ -351,6 +401,61 @@ async fn apply(
             }
         }
     };
+    apply_desktop(&desktop, request, clean_old, approve).await
+}
+
+pub(crate) fn cli_apply(
+    root: &Path,
+    channel: &str,
+    offer_id: &str,
+) -> io::Result<(StatusCode, Value)> {
+    let channel = Channel::parse(Some(&format!("channel={channel}")))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Unknown update channel"))?;
+    if offer_id.len() != 64
+        || !offer_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "A valid reviewed update offer is required",
+        ));
+    }
+    let desktop = Desktop::new(std::env::var("NUMERA_UPDATE_TOKEN").unwrap_or_default());
+    if desktop.endpoint.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Signed update activation requires the desktop updater bridge",
+        ));
+    }
+    let approval = std::env::var("NUMERA_UPDATE_APPROVAL")
+        .ok()
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if approval.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Explicit approval from the desktop updater bridge is required",
+        ));
+    }
+    let clean_old = preferences(root, None)?.clean_old_versions_on_update;
+    let body =
+        json!({"channel":channel,"clean_old":clean_old,"offerId":offer_id,"approval":approval});
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(desktop.call("apply", &body)).map_err(|_| {
+        io::Error::other(
+            "The desktop updater bridge did not respond; review recovery in the desktop",
+        )
+    })
+}
+
+async fn apply_desktop(
+    desktop: &Desktop,
+    request: Apply,
+    clean_old: bool,
+    approve: Option<String>,
+) -> Response {
     let body = json!({"channel":request.channel,"clean_old":clean_old,"offerId":request.offer_id,"approval":approve});
     match desktop.call("apply", &body).await {
         Ok((status, value)) => (status, Json(value)).into_response(),

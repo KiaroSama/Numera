@@ -1,4 +1,6 @@
 use super::*;
+#[path = "schedule_corruption.rs"]
+mod schedule_corruption;
 #[path = "../common/worker_claim.rs"]
 mod worker_claim;
 source_test!(

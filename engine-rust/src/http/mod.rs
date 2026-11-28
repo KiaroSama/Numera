@@ -13,6 +13,7 @@ pub mod dashboard;
 pub mod diagnostics;
 mod documentation;
 pub mod extension_routes;
+mod extraction_routes;
 pub mod fingerprint_routes;
 pub mod folder_routes;
 mod json_diagnostics;

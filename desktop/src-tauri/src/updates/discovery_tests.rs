@@ -49,7 +49,9 @@ fn latest_release_requires_an_authentic_manifest_matching_its_tag() -> io::Resul
             },
         );
         if success {
-            let offer = result?.ok_or_else(|| io::Error::other("No verified update"))?;
+            let offer = result?
+                .offer
+                .ok_or_else(|| io::Error::other("No verified update"))?;
             assert_eq!(offer.tag, tag);
             assert_eq!(offer.notes, "Release notes");
         } else {
@@ -69,10 +71,10 @@ fn discovery_distinguishes_unavailable_untrusted_and_authenticated_unsuitable_ca
         ("unrelated", "none"),
         ("draft", "none"),
         ("current", "none"),
-        ("expired", "none"),
-        ("future", "none"),
-        ("protocol", "none"),
-        ("platform", "none"),
+        ("expired", "incompatible"),
+        ("future", "incompatible"),
+        ("protocol", "incompatible"),
+        ("platform", "incompatible"),
         ("metadata-offline", "error"),
         ("signature-offline", "error"),
         ("wrong-key", "error"),
@@ -157,8 +159,15 @@ fn discovery_distinguishes_unavailable_untrusted_and_authenticated_unsuitable_ca
             },
         );
         match expected {
-            "offer" => assert_eq!(result.expect(case).expect(case).manifest.generation, 2),
-            "none" => assert!(result.expect(case).is_none(), "{case}"),
+            "offer" => {
+                let found = result.expect(case);
+                assert_eq!(found.offer.expect(case).manifest.generation, 2);
+            }
+            "none" | "incompatible" => {
+                let found = result.expect(case);
+                assert!(found.offer.is_none(), "{case}");
+                assert_eq!(found.incompatible, expected == "incompatible", "{case}");
+            }
             _ => {
                 let error = result.err().expect(case);
                 if expected == "cancelled" {
@@ -224,7 +233,10 @@ fn incomplete_discovery_never_claims_the_highest_offer_or_current_generation() {
             },
         );
         if case == "highest" {
-            assert_eq!(result.expect(case).expect(case).manifest.generation, 3);
+            assert_eq!(
+                result.expect(case).offer.expect(case).manifest.generation,
+                3
+            );
         } else {
             assert!(
                 result.is_err(),

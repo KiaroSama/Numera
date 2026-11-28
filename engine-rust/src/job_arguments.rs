@@ -15,7 +15,31 @@ pub(crate) const MAX_PLAINTEXT: usize = 1_048_576;
 // The request contains both authenticated ciphertext and redacted display argv.
 pub(crate) const MAX_LAUNCH: u64 = 4 * MAX_PLAINTEXT as u64;
 const VERSION: u8 = 1;
-const REDACTED: &str = "[REDACTED]";
+pub(super) const REDACTED: &str = "[REDACTED]";
+pub(crate) const STDIN_ENV: &str = "NUMERA_NATIVE_JOB_STDIN_ARGS";
+
+pub(crate) struct ExecutionInput(pub(crate) Zeroizing<Vec<String>>);
+
+impl ExecutionInput {
+    pub(crate) fn read_stdin() -> io::Result<Self> {
+        use io::Read;
+        let mut data = Zeroizing::new(Vec::new());
+        io::stdin()
+            .lock()
+            .take(MAX_PLAINTEXT as u64 + 1)
+            .read_to_end(&mut data)?;
+        if data.len() > MAX_PLAINTEXT {
+            return Err(invalid());
+        }
+        let argv = serde_json::from_slice(&data).map_err(|_| invalid())?;
+        Ok(Self(Zeroizing::new(argv)))
+    }
+
+    pub(crate) fn write(self, mut output: impl io::Write) -> io::Result<()> {
+        let data = Zeroizing::new(serde_json::to_vec(&*self.0).map_err(|_| invalid())?);
+        output.write_all(&data)
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,7 +70,7 @@ fn invalid() -> io::Error {
     )
 }
 
-fn sensitive(option: &str) -> bool {
+pub(super) fn sensitive(option: &str) -> bool {
     // CLI long options accept unique prefixes. Over-redacting ambiguous prefixes
     // is safe because only the authenticated private argv is ever executed.
     option.len() > 2
@@ -54,6 +78,8 @@ fn sensitive(option: &str) -> bool {
             "--password",
             "--new-password",
             "--pass",
+            "--user",
+            "--username",
             "--token",
             "--proxy",
             "--rotate-url",
@@ -63,6 +89,7 @@ fn sensitive(option: &str) -> bool {
 }
 
 fn public_argv(argv: &[String]) -> Vec<String> {
+    let redactor = crate::job_supervisor::Redactor::new(argv, None, None);
     let mut secret_value = false;
     argv.iter()
         .map(|argument| {
@@ -82,8 +109,11 @@ fn public_argv(argv: &[String]) -> Vec<String> {
                     secret_value = true;
                     argument.clone()
                 }
+            } else if inline {
+                let value = &argument[option.len() + 1..];
+                format!("{option}={}", redactor.line(value))
             } else {
-                crate::log_redaction::redact(argument)
+                redactor.line(argument)
             }
         })
         .collect()
@@ -126,7 +156,7 @@ pub(crate) fn open(
     id: &str,
     root: &Path,
     key: Option<&str>,
-) -> io::Result<Vec<String>> {
+) -> io::Result<ExecutionInput> {
     let envelope: Envelope =
         serde_json::from_value(request["privateArgv"].clone()).map_err(|_| invalid())?;
     if envelope.version != VERSION || envelope.ciphertext.len() as u64 > MAX_LAUNCH {
@@ -149,7 +179,7 @@ pub(crate) fn open(
     {
         return Err(invalid());
     }
-    Ok(arguments.argv)
+    Ok(ExecutionInput(Zeroizing::new(arguments.argv)))
 }
 
 #[cfg(test)]
@@ -176,6 +206,7 @@ mod tests {
             "http://synthetic-user:synthetic-credential@localhost:8080",
             "--rotate-url=https://example.invalid/rotate/synthetic-path-token",
             "unlabelled://synthetic-user:synthetic-unlabelled-password@localhost",
+            r#"--label={"wrapped":"{\"password\":\"synthetic-nested-password\"}"}"#,
             "--pass",
             "--token",
             "synthetic-adjacent-secret",
@@ -191,6 +222,7 @@ mod tests {
             "synthetic-credential",
             "synthetic-path-token",
             "synthetic-unlabelled-password",
+            "synthetic-nested-password",
             "synthetic-adjacent-secret",
         ] {
             assert!(
@@ -200,7 +232,7 @@ mod tests {
         }
         assert!(!encoded.contains(sealed.key.as_str()));
         assert!(
-            open(&request, "job-a", root, Some(&sealed.key))? == argv,
+            *open(&request, "job-a", root, Some(&sealed.key))?.0 == argv,
             "Private argv changed during authenticated handoff"
         );
         Ok(())

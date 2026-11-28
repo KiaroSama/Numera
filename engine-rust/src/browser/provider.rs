@@ -4,6 +4,42 @@ use std::{collections::BTreeMap, io, sync::Arc};
 
 pub type EngineError = io::Error;
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum FieldSupport {
+    Applied,
+    Partial { reason: String },
+    Unsupported { reason: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackendCapabilityReport {
+    pub engine_family: String,
+    pub requested_os: String,
+    pub requested_mobile: bool,
+    pub effective_os: Option<String>,
+    pub fields: BTreeMap<String, FieldSupport>,
+    pub compatible: bool,
+    pub migration_status: MigrationStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MigrationStatus {
+    Current,
+    RequiresMigration,
+}
+
+#[derive(Debug)]
+pub struct UnsupportedBackend(pub BackendCapabilityReport);
+
+impl std::fmt::Display for UnsupportedBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Camoufox requires a Windows, macOS, or Linux desktop profile")
+    }
+}
+impl std::error::Error for UnsupportedBackend {}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineCapabilities {
     pub cdp: bool,

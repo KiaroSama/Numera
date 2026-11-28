@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const VIEWS: [(&str, &str); 8] = [
+pub const VIEWS: [(&str, &str); 9] = [
     ("profiles", "Profiles"),
     ("health", "Health"),
     ("engines", "Engines"),
@@ -9,6 +9,7 @@ pub const VIEWS: [(&str, &str); 8] = [
     ("proxies", "Proxies"),
     ("folders", "Folders"),
     ("automation", "Automation"),
+    ("workflows", "Workflows"),
     ("settings", "Settings"),
 ];
 pub const ENGINES: [(&str, &str); 4] = [
@@ -174,7 +175,27 @@ pub fn ua(os: &str, version: &str) -> String {
         if os == "Android" { " Mobile" } else { "" }
     )
 }
+pub fn camoufox_profile(p: &Value, default_engine: &str) -> bool {
+    let engine = s(p, "engine");
+    if engine.is_empty() {
+        default_engine == "camoufox"
+    } else {
+        engine == "camoufox"
+    }
+}
+pub fn mobile_profile(p: &Value) -> bool {
+    s(p, "os").eq_ignore_ascii_case("android")
+        || s(p, "os").eq_ignore_ascii_case("mobile")
+        || p["is_mobile"] == true
+        || p["isMobile"] == true
+}
+pub const CAMOUFOX_MOBILE_ERROR: &str = "Camoufox does not support Android or mobile. Choose a desktop operating system or another engine.";
 pub fn change_os(p: &mut Value, os: &str) {
+    for field in ["is_mobile", "isMobile"] {
+        if p.get(field).is_some() {
+            p[field] = json!(os == "Android");
+        }
+    }
     p["os"] = json!(os);
     p["userAgent"] = json!(ua(os, "128.0.0.0"));
     p["screen"] = json!(screens(os)[0]);

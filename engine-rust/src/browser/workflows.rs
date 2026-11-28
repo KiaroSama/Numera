@@ -28,9 +28,17 @@ const MAX_STEPS: usize = 16;
 const MAX_DOCUMENT: u64 = 128 * 1024;
 const BUDGET: Duration = Duration::from_secs(50);
 
+pub(crate) mod product;
+
+fn qa_mode() -> String {
+    "qa".to_owned()
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalWorkflow {
+    #[serde(default = "qa_mode")]
+    pub mode: String,
     pub id: String,
     pub name: String,
     pub steps: Vec<WorkflowStep>,
@@ -87,7 +95,8 @@ impl WorkflowStep {
 impl LocalWorkflow {
     fn actions(&self) -> io::Result<Vec<PageAction>> {
         workflow_id(&self.id)?;
-        if self.name.trim().is_empty()
+        if self.mode != "qa"
+            || self.name.trim().is_empty()
             || self.name.len() > 128
             || self.steps.is_empty()
             || self.steps.len() > MAX_STEPS
@@ -109,9 +118,68 @@ impl LocalWorkflow {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowOutcome {
+    Succeeded,
+    Partial,
+    Failed,
+    Cancelled,
+    OutcomeUnknown,
+}
+
+impl WorkflowOutcome {
+    pub const fn exit_code(self) -> i32 {
+        match self {
+            Self::Succeeded => 0,
+            Self::Failed => 1,
+            Self::Partial => 3,
+            Self::OutcomeUnknown => 4,
+            Self::Cancelled => 130,
+        }
+    }
+
+    pub(crate) fn aggregate(outcomes: impl IntoIterator<Item = Self>) -> Self {
+        let mut succeeded = false;
+        let mut failed = false;
+        let mut cancelled = false;
+        for outcome in outcomes {
+            match outcome {
+                Self::OutcomeUnknown => return Self::OutcomeUnknown,
+                Self::Cancelled => cancelled = true,
+                Self::Succeeded => succeeded = true,
+                Self::Failed => failed = true,
+                Self::Partial => {
+                    succeeded = true;
+                    failed = true;
+                }
+            }
+        }
+        match (succeeded, failed, cancelled) {
+            (_, _, true) => Self::Cancelled,
+            (true, true, false) => Self::Partial,
+            (true, false, false) => Self::Succeeded,
+            _ => Self::Failed,
+        }
+    }
+
+    pub(crate) fn io(error: &io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::Interrupted => Self::Cancelled,
+            io::ErrorKind::TimedOut
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionReset => Self::OutcomeUnknown,
+            _ => Self::Failed,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct WorkflowRunReport {
+    pub mode: &'static str,
     pub workflow_id: String,
+    pub outcome: WorkflowOutcome,
     pub results: Vec<WorkflowRunResult>,
 }
 
@@ -119,6 +187,7 @@ pub struct WorkflowRunReport {
 pub struct WorkflowRunResult {
     pub profile_id: String,
     pub ok: bool,
+    pub outcome: WorkflowOutcome,
     pub steps_completed: usize,
     pub duration_ms: u64,
     pub error: Option<String>,
@@ -156,6 +225,29 @@ impl Workflows<'_> {
         workflows.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         Ok(workflows)
     }
+    pub(crate) fn list_all(&self) -> io::Result<Vec<Value>> {
+        let mut definitions = self
+            .list()?
+            .into_iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()?;
+        definitions.extend(product::ProductStore(self.0).definitions()?);
+        Ok(definitions)
+    }
+
+    pub(crate) fn save_definition(&self, input: Value) -> io::Result<Value> {
+        if input["mode"] == "extract" {
+            let definition: product::ProductWorkflowDefinition = serde_json::from_value(input)
+                .map_err(|_| invalid("Provide a valid extraction workflow object"))?;
+            product::ProductStore(self.0).save(&definition)?;
+            return Ok(json!({"workflow":definition}));
+        }
+        let workflow: LocalWorkflow = serde_json::from_value(input)
+            .map_err(|_| invalid("Provide a valid QA workflow object"))?;
+        self.save(&workflow)?;
+        Ok(json!({"workflow":workflow}))
+    }
+
     pub(crate) fn save(&self, workflow: &LocalWorkflow) -> io::Result<()> {
         workflow.actions()?;
         let bytes = serde_json::to_vec_pretty(workflow).map_err(io::Error::other)?;
@@ -163,8 +255,14 @@ impl Workflows<'_> {
             return Err(invalid("Workflow document exceeds 128 KiB"));
         }
         let path = self.path(&workflow.id)?;
-        let lock = DataLock::transaction(self.0)?;
+        let store = product::ProductStore(self.0);
+        let lock = store.definitions_lock()?;
         let _guard = lock.acquire_configured()?;
+        match store.load(&workflow.id) {
+            Ok(_) => return Err(invalid("An extraction workflow already uses this ID")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
         atomic::write_bytes(&path, &bytes)
     }
     pub(crate) fn delete(&self, id: &str) -> io::Result<()> {
@@ -223,6 +321,7 @@ pub(crate) fn run(
     workflow: &LocalWorkflow,
     ids: &[String],
     now: f64,
+    mut cancelled: impl FnMut() -> bool,
 ) -> Result<WorkflowRunReport, RepoError> {
     let ids = profile_ids(ids)?;
     let actions = workflow.actions()?;
@@ -233,11 +332,19 @@ pub(crate) fn run(
         let mut steps_completed = 0;
         let mut artifacts = Vec::new();
         let mut artifact_bytes = 0usize;
-        let result = if deadline <= started {
+        let result = if cancelled() {
+            Err(io::Error::new(io::ErrorKind::Interrupted, "Workflow cancelled").into())
+        } else if deadline <= started {
             Err(io::Error::new(io::ErrorKind::TimedOut, "Workflow deadline expired").into())
         } else {
             automation.with_page(id, now, |adapter| {
                 for action in &actions {
+                    if cancelled() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            "Workflow cancelled",
+                        ));
+                    }
                     let result = action
                         .execute(adapter, deadline.saturating_duration_since(Instant::now()))?;
                     steps_completed += 1;
@@ -255,9 +362,19 @@ pub(crate) fn run(
                 Ok(())
             })
         };
+        let outcome = match &result {
+            Ok(()) => WorkflowOutcome::Succeeded,
+            Err(RepoError::Io(error)) => match WorkflowOutcome::io(error) {
+                WorkflowOutcome::Failed if steps_completed > 0 => WorkflowOutcome::Partial,
+                outcome => outcome,
+            },
+            Err(_) if steps_completed > 0 => WorkflowOutcome::Partial,
+            Err(_) => WorkflowOutcome::Failed,
+        };
         results.push(WorkflowRunResult {
             profile_id: id.clone(),
             ok: result.is_ok(),
+            outcome,
             steps_completed,
             duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             error: result.err().map(|e| e.to_string()),
@@ -265,7 +382,9 @@ pub(crate) fn run(
         });
     }
     Ok(WorkflowRunReport {
+        mode: "qa",
         workflow_id: workflow.id.clone(),
+        outcome: WorkflowOutcome::aggregate(results.iter().map(|result| result.outcome)),
         results,
     })
 }
@@ -399,6 +518,31 @@ pub(crate) fn profile_ip_check(repo: &ProfileRepo, id: &str, now: f64) -> Result
 mod tests {
     use super::*;
     #[test]
+    fn aggregate_outcome_and_exit_codes_follow_observed_results() {
+        use WorkflowOutcome::*;
+        for (outcomes, expected, exit) in [
+            (vec![Succeeded, Succeeded], Succeeded, 0),
+            (vec![Failed, Failed], Failed, 1),
+            (vec![Succeeded, Failed], Partial, 3),
+            (vec![Succeeded, OutcomeUnknown], OutcomeUnknown, 4),
+            (vec![Succeeded, Cancelled], Cancelled, 130),
+            (vec![Cancelled, OutcomeUnknown], OutcomeUnknown, 4),
+        ] {
+            let actual = WorkflowOutcome::aggregate(outcomes);
+            assert_eq!(actual, expected);
+            assert_eq!(actual.exit_code(), exit);
+        }
+        assert_eq!(
+            WorkflowOutcome::io(&io::Error::from(io::ErrorKind::TimedOut)),
+            OutcomeUnknown
+        );
+        assert_eq!(
+            WorkflowOutcome::io(&io::Error::from(io::ErrorKind::UnexpectedEof)),
+            OutcomeUnknown
+        );
+    }
+
+    #[test]
     fn workflow_storage_round_trips_and_rejects_nonportable_ids() -> io::Result<()> {
         let mut scratch = crate::storage::archive_paths::Staging::new(
             &std::env::temp_dir(),
@@ -406,6 +550,7 @@ mod tests {
         )?;
         let store = Workflows(scratch.path()?);
         let mut workflow = LocalWorkflow {
+            mode: qa_mode(),
             id: "check-form".into(),
             name: "Check formulaire".into(),
             steps: vec![

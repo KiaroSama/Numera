@@ -136,6 +136,26 @@ impl Automation<'_> {
         .map(|result| json!({"profile_id":id,"result":result}))
     }
 
+    pub(crate) fn html_snapshot(
+        &self,
+        id: &str,
+        origin: &str,
+        max_bytes: usize,
+        budget: Duration,
+    ) -> Result<Value, RepoError> {
+        let id = crate::storage::paths::safe_id(id).map_err(io::Error::other)?;
+        match self.sessions.with_owned_page(id, |adapter| {
+            adapter.html_snapshot(origin, max_bytes, budget)
+        })? {
+            Ok(snapshot) => Ok(snapshot),
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Open the profile in this service before extracting its current page",
+            )
+            .into()),
+        }
+    }
+
     pub(crate) fn with_page<T>(
         &self,
         id: &str,

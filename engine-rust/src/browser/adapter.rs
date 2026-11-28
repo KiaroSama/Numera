@@ -103,7 +103,7 @@ fn receive_before<T>(
     receiver: &Receiver<io::Result<T>>,
     session: &mut Session,
     deadline: std::time::Instant,
-    observe_exit: bool,
+    (observe_exit, startup_sensitive): (bool, bool),
     leader_exited: &AtomicBool,
     stage: RpcWait,
 ) -> io::Result<T> {
@@ -118,6 +118,9 @@ fn receive_before<T>(
         ),
     };
     loop {
+        if startup_sensitive {
+            session.check_startup_cancelled()?;
+        }
         match receiver.recv_timeout(
             deadline
                 .saturating_duration_since(std::time::Instant::now())
@@ -493,10 +496,14 @@ impl Adapter {
             .ok_or_else(|| io::Error::other("Invalid browser cleanup budget"))?;
         // Reserve time to force and prove cleanup if cooperative EOF does not
         // arrive. Both phases consume this one caller deadline.
-        let observation_end = std::time::Instant::now()
-            .checked_add(budget / 2)
-            .unwrap_or(deadline)
-            .min(deadline);
+        let observation_end = if self.session.check_startup_cancelled().is_err() {
+            std::time::Instant::now()
+        } else {
+            std::time::Instant::now()
+                .checked_add(budget / 2)
+                .unwrap_or(deadline)
+                .min(deadline)
+        };
         let mut observation = None;
         while self.session.tree_record().is_some() && std::time::Instant::now() < observation_end {
             match observe(&mut self.session) {
@@ -629,6 +636,39 @@ impl Adapter {
         }
         Ok(())
     }
+    pub(crate) fn html_snapshot(
+        &mut self,
+        origin: &str,
+        max_bytes: usize,
+        budget: Duration,
+    ) -> io::Result<Value> {
+        let result = self.call(
+            "html-snapshot",
+            Map::from_iter([
+                ("origin".into(), origin.into()),
+                ("max_bytes".into(), max_bytes.into()),
+            ]),
+            budget,
+        )?;
+        if let Some(error) = result["error"].as_str() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                error.to_owned(),
+            ));
+        }
+        if result["html"]
+            .as_str()
+            .is_none_or(|html| html.len() > max_bytes)
+            || !result["truncated"].is_boolean()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Browser adapter returned an invalid HTML snapshot",
+            ));
+        }
+        Ok(result)
+    }
+
     pub fn call(
         &mut self,
         operation: &str,
@@ -684,12 +724,15 @@ impl Adapter {
         // A cooperative close may publish its last reply immediately before
         // exiting. Keep its original frame-drain deadline; known death before
         // the close request above still fails promptly without spending it.
-        let observe_exit = operation != "close";
+        let wait_policy = (
+            operation != "close",
+            matches!(operation, "hello" | "open" | "navigate"),
+        );
         receive_before(
             &written,
             &mut self.session,
             deadline,
-            observe_exit,
+            wait_policy,
             &self.leader_exited,
             RpcWait::Write,
         )?;
@@ -699,7 +742,7 @@ impl Adapter {
                 .ok_or_else(|| io::Error::other("Browser adapter output is closed"))?,
             &mut self.session,
             deadline,
-            observe_exit,
+            wait_policy,
             &self.leader_exited,
             RpcWait::Reply,
         )?;
@@ -753,76 +796,5 @@ impl Drop for Adapter {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate as core;
-    #[allow(dead_code)]
-    mod fixture {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/common/browser_fixture.rs"
-        ));
-    }
-    #[test]
-    fn polling_error_still_settles_sdk_tree_and_owned_relay() -> io::Result<()> {
-        let mut nonce = [0; 8];
-        getrandom::fill(&mut nonce).map_err(io::Error::other)?;
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-temp")
-            .join(format!("adapter-cleanup-{:x}", u64::from_le_bytes(nonce)));
-        std::fs::create_dir_all(
-            root.parent()
-                .ok_or_else(|| io::Error::other("Fixture parent missing"))?,
-        )?;
-        std::fs::create_dir(&root)?;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut command = fixture::command(&root, "rpc", json!({}))?;
-            let mut adapter = Adapter::spawn(
-                &root,
-                "a",
-                "fixture-host",
-                &mut command,
-                Duration::from_secs(5),
-            )?;
-            let proxy = crate::proxy::Proxy::from_record(&json!({"server":"http://127.0.0.1:9","username":"fixture","password":null,"country":null}),false).map_err(io::Error::other)?;
-            let relay = crate::network::relay::Relay::start(&proxy)?;
-            let address = reqwest::Url::parse(&relay.url()?).map_err(io::Error::other)?;
-            let address = std::net::SocketAddr::new(
-                "127.0.0.1".parse().map_err(io::Error::other)?,
-                address
-                    .port()
-                    .ok_or_else(|| io::Error::other("Relay port missing"))?,
-            );
-            adapter.own_relay(relay)?;
-            let called = std::cell::Cell::new(false);
-            adapter.finish_observed(Duration::from_secs(5), |_| {
-                called.set(true);
-                Err(io::Error::other("Fixture process observation failure"))
-            })?;
-            assert!(called.get(), "Polling error path not exercised");
-            assert!(adapter.relay.is_none());
-            assert!(adapter.reader.is_none() && adapter.writer.is_none());
-            assert!(
-                std::net::TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err(),
-                "Polling failure skipped relay closure"
-            );
-            assert!(matches!(
-                crate::ownership::claims::read(&root, "a"),
-                crate::ownership::claims::Claim::Absent
-            ));
-            Ok(())
-        }));
-        let cleanup = std::fs::remove_dir_all(&root);
-        let result = match result {
-            Ok(result) => result,
-            Err(panic) => {
-                if let Err(error) = cleanup {
-                    eprintln!("Cleanup regression fixture removal failed: {error}");
-                }
-                std::panic::resume_unwind(panic)
-            }
-        };
-        cleanup?;
-        result
-    }
-}
+#[path = "adapter_tests.rs"]
+mod tests;

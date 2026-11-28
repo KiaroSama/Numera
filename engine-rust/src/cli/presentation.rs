@@ -203,8 +203,17 @@ impl Application<'_> {
         }
         if matches!(
             command,
-            "page" | "workflow" | "fleet" | "profile" | "update" | "capabilities"
-        ) {
+            "page"
+                | "workflow"
+                | "fleet"
+                | "profile"
+                | "profiles"
+                | "update"
+                | "capabilities"
+                | "scrapling"
+        ) || (command == "engines"
+            && args.get("engines_command").and_then(Value::as_str) == Some("status"))
+        {
             let outcome = self.execute_controlled(args, time, confirm, cancelled)?;
             if !output.json_mode() {
                 output.say(

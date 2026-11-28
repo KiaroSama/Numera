@@ -50,7 +50,12 @@ pub(crate) fn handle_http(
             Err(error) => return input_error(error.to_string()),
         };
         match execute(argv) {
-            Ok(outcome) if outcome.exit != 0 && outcome.payload.get("hint").is_none() => {
+            Ok(outcome)
+                if outcome.exit != 0
+                    && outcome.payload.get("hint").is_none()
+                    && outcome.payload.get("workflow_id").is_none()
+                    && !name.starts_with("scrapling_") =>
+            {
                 let mut outcome = outcome;
                 if let Some(payload) = outcome.payload.as_object_mut() {
                     payload.insert(
@@ -98,6 +103,9 @@ pub(crate) fn http_tool(tool: &str) -> bool {
             | "engines"
             | "proxy_test"
             | "profile_ip_check"
+            | "profile_capabilities"
+            | "profile_effective_identity"
+            | "regenerate_profile_identity"
             | "cookies_export"
             | "capabilities"
             | "page_navigate"
@@ -113,6 +121,14 @@ pub(crate) fn http_tool(tool: &str) -> bool {
             | "workflow_save"
             | "workflow_run"
             | "workflow_delete"
+            | "workflow_runs"
+            | "workflow_cancel"
+            | "scrapling_status"
+            | "scrapling_extract"
+            | "scrapling_update_check"
+            | "scrapling_update_apply"
+            | "scrapling_update_config"
+            | "engine_providers"
             | "fleet_sync"
     )
 }

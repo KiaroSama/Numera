@@ -166,6 +166,7 @@ impl ProfileRepo {
     ) -> Result<Profile, RepoError> {
         let mut archive = ZipArchive::new(fs::File::open(source)?).map_err(zip_error)?;
         let mut profile = read_profile(&mut archive, source)?;
+        let source_id = profile.id.clone();
         if new_id {
             profile.id = random_hex(6)?;
         }
@@ -173,6 +174,13 @@ impl ProfileRepo {
         let mut staging = Staging::new(&self.root, "numera-restore-")?;
         let result = (|| -> Result<(Profile, Option<PathBuf>), RepoError> {
             unpack(&mut archive, staging.path()?)?;
+            if new_id {
+                crate::browser::effective_identity::rebind_restored_identity(
+                    staging.path()?,
+                    &source_id,
+                    &profile.id,
+                )?;
+            }
             #[cfg(feature = "test-support")]
             crate::vault::testing::event("before-restore-lease", &self.root)?;
             let _lease = SessionLease::acquire(&SessionLease::path_for(&self.root, &profile.id)?)?;

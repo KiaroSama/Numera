@@ -13,6 +13,7 @@ struct Recorded {
     body: Value,
     bearer: String,
     update_approval: String,
+    theme_token: String,
     redirect: String,
 }
 struct Engine {
@@ -36,6 +37,8 @@ struct Engine {
     trust_result: Value,
     align_result: Value,
     pending: Vec<Function>,
+    fleet_refused: String,
+    parity: parity_tests::Fixture,
 }
 fn profile(id: &str) -> Value {
     let mut p = new_profile("Work", "playwright");
@@ -77,6 +80,8 @@ impl Default for Engine {
             trust_result: json!({"grade":"C","score":81,"passed":13,"total":16}),
             align_result: json!({"before":{"grade":"C","score":81},"after":{"grade":"B","score":94},"changed":["os","screen","webglRenderer"]}),
             pending: vec![],
+            fleet_refused: String::new(),
+            parity: parity_tests::Fixture::default(),
         }
     }
 }
@@ -97,6 +102,9 @@ impl Engine {
         }
         if let Some((status, detail, kind)) = self.errors.get(p) {
             return response(json!({"detail":detail,"kind":kind}), *status);
+        }
+        if let Some(result) = self.parity.answer(call) {
+            return result;
         }
         let body = &call.body;
         let value = match (method, p) {
@@ -135,12 +143,24 @@ impl Engine {
             }
             ("POST", "/api/fleet/sync") => {
                 let ids = strings(&body["profile_ids"]);
+                if ids.is_empty()
+                    || ids.len() > 4
+                    || ids.iter().collect::<BTreeSet<_>>().len() != ids.len()
+                {
+                    return response(
+                        json!({"detail":"Expected 1 through 4 distinct profiles"}),
+                        422,
+                    );
+                }
                 for p in &mut self.profiles {
-                    if ids.iter().any(|id| p["id"] == *id) {
+                    if ids
+                        .iter()
+                        .any(|id| p["id"] == *id && *id != self.fleet_refused)
+                    {
                         p["status"] = json!("stopped");
                     }
                 }
-                json!({"action":body["action"], "results":ids.iter().map(|id| json!({"profile_id":id,"ok":true})).collect::<Vec<_>>()})
+                json!({"action":body["action"], "results":ids.iter().map(|id| if *id == self.fleet_refused { json!({"profile_id":id,"ok":false,"error":"Fixture stop refusal"}) } else { json!({"profile_id":id,"ok":true}) }).collect::<Vec<_>>()})
             }
             ("GET", p) if p.starts_with("/api/profiles/alpha/cookies/export?format=") => {
                 let (_, format) = p.split_once('=').unwrap();
@@ -552,6 +572,10 @@ async fn mount(engine: Engine, bridge: bool) -> Harness {
                 .get("X-Numera-Update-Approval")
                 .unwrap()
                 .unwrap_or_default(),
+            theme_token: headers
+                .get("X-Numera-Update-Token")
+                .unwrap()
+                .unwrap_or_default(),
             redirect,
         };
         let mut state = state.borrow_mut();
@@ -615,68 +639,9 @@ async fn mount(engine: Engine, bridge: bool) -> Harness {
         _create_url: create_url,
     }
 }
-fn node(selector: &str) -> Element {
-    document()
-        .query_selector(selector)
-        .unwrap()
-        .unwrap_or_else(|| {
-            panic!(
-                "missing {selector}; {}",
-                document().get_element_by_id("root").unwrap().inner_html()
-            )
-        })
-}
-fn exists(selector: &str) -> bool {
-    document().query_selector(selector).unwrap().is_some()
-}
-fn visible() -> String {
-    document()
-        .get_element_by_id("root")
-        .unwrap()
-        .text_content()
-        .unwrap()
-}
-async fn click(selector: &str) {
-    node(selector).dyn_into::<HtmlElement>().unwrap().click();
-    for _ in 0..3 {
-        delay().await;
-    }
-}
-fn input(selector: &str, value: &str) {
-    let target = node(selector);
-    let select = target.dyn_ref::<HtmlSelectElement>();
-    if let Some(input) = target.dyn_ref::<HtmlInputElement>() {
-        input.set_value(value)
-    } else if let Some(input) = target.dyn_ref::<HtmlTextAreaElement>() {
-        input.set_value(value)
-    } else if let Some(input) = select {
-        input.set_value(value)
-    }
-    let event = web_sys::EventInit::new();
-    event.set_bubbles(true);
-    target
-        .dispatch_event(
-            &Event::new_with_event_init_dict(
-                if select.is_some() { "change" } else { "input" },
-                &event,
-            )
-            .unwrap(),
-        )
-        .unwrap();
-}
-async fn open() {
-    click("[data-action=edit][data-id=alpha]").await;
-    until(|| exists(".ps-editor")).await;
-}
-fn writes(h: &Harness) -> Vec<Recorded> {
-    h.engine
-        .borrow()
-        .calls
-        .iter()
-        .filter(|c| c.method == "PUT" && c.path.starts_with("/api/profiles/"))
-        .cloned()
-        .collect()
-}
+#[path = "browser_test_dom.rs"]
+mod dom;
+use dom::*;
 
 include!("browser_smoke_tests.rs");
 #[path = "browser_api_contract_tests.rs"]
@@ -685,5 +650,9 @@ mod api_contract_tests;
 mod async_scope_tests;
 #[path = "browser_cases.rs"]
 mod cases;
+#[path = "browser_desktop_theme_tests.rs"]
+mod desktop_theme_tests;
+#[path = "browser_feature_parity_tests.rs"]
+mod parity_tests;
 #[path = "browser_release_tests.rs"]
 mod release_tests;

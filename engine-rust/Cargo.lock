@@ -1540,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "numera-core"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "aes 0.9.4",
  "axum",
@@ -1566,6 +1566,9 @@ dependencies = [
  "quick-xml",
  "regex",
  "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "ruzstd",
  "serde",
  "serde_json",
@@ -1575,8 +1578,10 @@ dependencies = [
  "subtle",
  "tar",
  "tokio",
+ "tokio-rustls",
  "tower",
  "tower-http 0.7.1",
+ "webpki-roots",
  "windows-sys 0.61.2",
  "winresource",
  "zeroize",
@@ -1585,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "numera-dashboard"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "ferrav",
  "js-sys",

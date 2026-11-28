@@ -14,6 +14,36 @@ const MAX_TEXT: usize = 32 * 1024;
 const MAX_PNG: usize = 384 * 1024;
 const MAX_RESOURCE: usize = 8 * 1024 * 1024;
 
+pub(super) async fn html_snapshot(page: &Page, request: &Value) -> playwright_rs::Result<Value> {
+    let origin = text(request, "origin")?;
+    let max_bytes = request["max_bytes"]
+        .as_u64()
+        .filter(|limit| (1..=crate::integrations::worker_protocol::MAX_HTML as u64).contains(limit))
+        .ok_or_else(invalid)?;
+    // Check the origin in the same evaluation that reads the document; a tab can navigate.
+    let expression = r#"({origin, max_bytes}) => {
+        if (location.origin !== origin || !document.documentElement) return null;
+        const html = document.documentElement.outerHTML;
+        const buffer = new Uint8Array(max_bytes);
+        const {read, written} = new TextEncoder().encodeInto(html, buffer);
+        return {html: new TextDecoder().decode(buffer.subarray(0, written)), truncated: read < html.length};
+    }"#;
+    let raw = evaluate_raw(
+        page,
+        expression,
+        &json!({"origin":origin,"max_bytes":max_bytes}),
+        false,
+    )
+    .await?;
+    let result = values::decode(&raw)?;
+    if result.is_null() {
+        return Ok(
+            json!({"error":"The current page is outside the authorized origin or has no HTML"}),
+        );
+    }
+    Ok(result)
+}
+
 #[derive(Default)]
 pub(super) struct QaPage {
     page: Option<Page>,

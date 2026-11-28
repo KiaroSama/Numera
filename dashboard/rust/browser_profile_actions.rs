@@ -30,6 +30,7 @@ pub(super) async fn dispatch(act: &str, id: &str, a: &App) -> Result<bool, ApiEr
                 if let Ok(Some(storage)) = window().local_storage() {
                     let _ = storage.set_item("ps-theme", next);
                 }
+                sync_native_theme();
                 draw();
             });
         }

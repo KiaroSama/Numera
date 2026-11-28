@@ -12,6 +12,22 @@ pub(super) fn value_of(el: &Element) -> String {
     }
 }
 pub fn edit(scope: &str, key: &str, value: &str) -> Result<(), String> {
+    if scope == "editor" && matches!(key, "os" | "engine") {
+        let a = snapshot();
+        if let Some(ed) = a.editor {
+            let mut draft = ed.draft;
+            draft[key] = json!(value);
+            if camoufox_profile(&draft, s(&a.config, "default_engine"))
+                && if key == "os" {
+                    value.eq_ignore_ascii_case("android") || value.eq_ignore_ascii_case("mobile")
+                } else {
+                    mobile_profile(&draft)
+                }
+            {
+                return Err(CAMOUFOX_MOBILE_ERROR.into());
+            }
+        }
+    }
     change(|a| match scope {
         "app" => match key {
             "query" => {
@@ -61,6 +77,7 @@ pub fn edit(scope: &str, key: &str, value: &str) -> Result<(), String> {
                 }
             }
         }
+        "parity" => a.parity_form[key] = json!(value),
         "form" => {
             a.form[key] = json!(value);
             if key == "poolPick"
@@ -166,6 +183,11 @@ pub(super) async fn load_view() -> Result<(), ApiError> {
             }
         }
         "extensions" => load_extensions().await?,
+        "engines" => {
+            parity::load_core().await;
+            parity::load_scrapling().await;
+        }
+        "workflows" => parity::load_workflows().await,
         _ => {}
     }
     Ok(())
@@ -243,6 +265,11 @@ pub(super) async fn open_editor(p: Value) {
         .map(|ed| s(&ed.draft, "id").to_owned())
         .unwrap_or_default();
     if opened.live() {
+        let profile = profile_id.clone();
+        let editor = opened.clone();
+        spawn_local(async move {
+            parity::load_profile(&editor, &profile).await;
+        });
         if let Ok(pool) = request("GET", "/api/proxies", None).await {
             change(|a| a.pool = list(&pool));
         }
@@ -301,6 +328,9 @@ pub(super) async fn save() -> Result<(), ApiError> {
     let Some(mut ed) = a.editor.clone() else {
         return Ok(());
     };
+    if camoufox_profile(&ed.draft, a.default_engine()) && mobile_profile(&ed.draft) {
+        return Err(fail(CAMOUFOX_MOBILE_ERROR));
+    }
     let Some(p) = ed.begin_save(a.live()) else {
         return Ok(());
     };
@@ -527,6 +557,8 @@ pub(super) async fn execute_confirmation() -> Result<(), ApiError> {
     draw();
     let result=async{match s(&a.form,"operation"){
 "release-apply"=>{release::apply_release(&a,ids.first().map_or("",String::as_str)).await?;},
+"identity-regenerate"=>{if let Some(id)=ids.first(){parity::identity(&a,id,true).await?;}},
+"scrapling-apply"=>{parity::apply_scrapling().await?;},
 "delete-profiles"=>{if a.live(){let r=request("POST","/api/profiles/delete",Some(json!({"ids":ids}))).await?;let removed=list(&r["removed"]).len();let missing=list(&r["missing"]).len();let failed=list(&r["failed"]);change(|a|a.say(format!("Deleted {removed} profile(s). {} no longer existed. {} could not be deleted. {}",missing,failed.len(),failed.first().map(|f|s(f,"error")).unwrap_or("")),!failed.is_empty()||missing>0));let _=refresh().await;}else{change(|a|{a.profiles.retain(|p|!ids.contains(&s(p,"id").to_owned()));a.say(format!("Deleted {} profiles.",ids.len()),false);});}change(|a|a.selected.clear());},
 "delete-folder"=>{let name=ids.first().map(String::as_str).unwrap_or("");if a.live(){let cfg=request("POST","/api/folders/delete",Some(json!({"name":name}))).await?;change(|a|a.config=cfg);refresh().await?;}else{change(|a|{a.config["folders"]=json!(a.folders().into_iter().filter(|f|f!=name).collect::<Vec<_>>());for p in &mut a.profiles{if s(p,"folder")==name{p["folder"]=json!("Unfiled");}}});}change(|a|{if a.folder==name{a.folder="All profiles".into();}});},"delete-proxies"=>{let r=request("POST","/api/proxies/delete",Some(json!({"ids":ids}))).await?;change(|a|a.say(format!("Deleted {} proxies.",number(&r,"deleted")),false));load_view().await?;},"assign-proxies"=>{let r=request("POST","/api/proxies/assign",Some(json!({}))).await?;change(|a|a.say(format!("Assigned proxies to {} profile(s).",number(&r,"assigned")),false));refresh().await?;load_view().await?;},"revoke-token"=>{if let Some(id)=ids.first(){request("DELETE",&format!("/api/tokens/{id}"),None).await?;change(|a|a.say("Revoked.",false));load_view().await?;}},_=>{}}Ok::<_,ApiError>(())}.await;
     change(|a| {

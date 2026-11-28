@@ -2,7 +2,7 @@ use super::{
     profile_errors,
     profile_routes::{Profiles, decorate},
 };
-use crate::{conversion::truth, storage::repo::RepoError};
+use crate::{conversion::truth, ownership::registry::StopResult, storage::repo::RepoError};
 use axum::{
     Json,
     extract::{Path, State},
@@ -23,8 +23,14 @@ fn stop(state: &Profiles, id: &str) -> Result<Response, RepoError> {
             "profile not found",
         ));
     };
-    let stopped = match state.sessions.stop(id, Duration::from_secs(10)) {
-        Ok(stopped) => stopped,
+    let stopped = match state.sessions.stop_with_status(id, Duration::from_secs(10)) {
+        Ok(StopResult::CancellationPending) => {
+            let mut record = record;
+            record["status"] = "stopping".into();
+            record["cancellation_pending"] = true.into();
+            return Ok((StatusCode::ACCEPTED, Json(record)).into_response());
+        }
+        Ok(outcome) => outcome == StopResult::Stopped,
         Err(error) => {
             return Ok(profile_errors::detail(
                 StatusCode::INTERNAL_SERVER_ERROR,

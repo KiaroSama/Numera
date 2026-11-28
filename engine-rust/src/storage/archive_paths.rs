@@ -117,6 +117,9 @@ impl Staging {
         self.path = None;
         Ok(())
     }
+    pub(crate) fn keep(mut self) {
+        self.path = None;
+    }
     pub fn cleanup(&mut self) -> io::Result<()> {
         if let Some(path) = &self.path {
             std::fs::remove_dir_all(path)?;

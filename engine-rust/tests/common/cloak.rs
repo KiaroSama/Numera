@@ -107,8 +107,18 @@ pub fn verify() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("Cloak fixture input missing")?;
         let before = input.clone();
         let prepared = cloak::prepare_with_environment(input, &environment)?;
+        // The upstream cases predate the native secure sandbox policy.
+        let mut expected = row["expected"].clone();
+        let explicit_override = input["args"]
+            .as_array()
+            .is_some_and(|args| args.iter().any(|arg| arg.as_str() == Some("--no-sandbox")));
+        expected["chromiumSandbox"] = (!explicit_override).into();
+        expected["args"]
+            .as_array_mut()
+            .ok_or("Cloak expected args missing")?
+            .retain(|arg| arg.as_str() != Some("--no-sandbox"));
         assert_eq!(
-            prepared.options, row["expected"],
+            prepared.options, expected,
             "Cloak upstream launch case {}",
             row["name"]
         );

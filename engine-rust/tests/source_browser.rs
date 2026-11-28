@@ -65,5 +65,9 @@ mod warmup;
 #[path = "source_browser/warning_gate.rs"]
 mod warning_gate;
 
+#[path = "source_browser/backend_options.rs"]
+mod backend_options;
+#[path = "source_browser/effective_identity.rs"]
+mod effective_identity;
 #[path = "source_browser/registered_drivers.rs"]
 mod registered_drivers;

@@ -232,7 +232,7 @@ pub fn update_panel(a: &App) -> String {
                 .collect::<String>()
         ),
         e(&v["current"]["platform"]),
-        if !a.update_error.is_empty() || s(v, "state") == "error" {
+        if !a.update_error.is_empty() || matches!(s(v, "state"), "error" | "failed_check") {
             "alert"
         } else {
             "status"
