@@ -1,16 +1,94 @@
-use super::{TestResult, command, profile, sessions::activate_adapter, temp};
+#![cfg(all(
+    feature = "test-support",
+    feature = "native-product",
+    feature = "native-browser"
+))]
+
 use numera_core::{
     self as core,
     browser::adapter::Adapter,
     ownership::{
         ready::StartupFailed,
         registry::{Registry, StopResult},
+        session::Session,
     },
 };
-use std::{sync::mpsc, thread, time::Duration};
+use serde_json::json;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+mod common;
+#[path = "common/ownership_fixture.rs"]
+mod ownership_fixture;
 
-#[path = "../common/ownership_process.rs"]
+#[path = "common/ownership_process.rs"]
 mod ownership_process;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+fn temp(name: &str) -> io::Result<common::TempDirectory> {
+    common::TempDirectory::new(name)
+}
+fn wait_file(path: &Path) -> io::Result<()> {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !path.is_file() {
+        if Instant::now() >= end {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Rust fixture did not reach rendezvous",
+            ));
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+fn fixture() -> io::Result<PathBuf> {
+    ownership_fixture::binary()
+}
+fn command(mode: &str) -> io::Result<Command> {
+    let mut command = Command::new(fixture()?);
+    command.arg(mode);
+    Ok(command)
+}
+fn profile(
+    root: &Path,
+    id: &str,
+) -> Result<numera_core::models::Profile, Box<dyn std::error::Error>> {
+    let profile = numera_core::conversion::to_engine(&json!({"id":id,"name":id}), 1000.0)
+        .map_err(io::Error::other)?;
+    Ok(numera_core::storage::repo::ProfileRepo::new(root.into(), None).save(profile, 1000.0)?)
+}
+fn activate_adapter(
+    session: Session,
+    root: &Path,
+    backend: &str,
+) -> Result<numera_core::browser::adapter::Adapter, StartupFailed> {
+    let failure = |error: io::Error| StartupFailed {
+        kind: "failed".into(),
+        message: error.to_string(),
+    };
+    let mut child = command("adapter").map_err(failure)?;
+    child.arg(root);
+    let mut adapter = numera_core::browser::adapter::Adapter::spawn_admitted(
+        session,
+        &mut child,
+        Duration::from_secs(2),
+    )
+    .map_err(failure)?;
+    adapter
+        .open(
+            backend,
+            Default::default(),
+            Vec::new(),
+            Duration::from_secs(2),
+        )
+        .map_err(failure)?;
+    Ok(adapter)
+}
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -92,7 +170,7 @@ fn stop_interrupts_hello_and_open_without_waiting_for_sdk_reply() -> TestResult 
                 });
                 settled.send(answer).expect("start result receiver");
             });
-            super::wait_file(&root_path.join("adapter-paused"))?;
+            wait_file(&root_path.join("adapter-paused"))?;
             assert_eq!(
                 registry.stop_with_status("cancel", Duration::from_millis(100))?,
                 StopResult::CancellationPending

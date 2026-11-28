@@ -266,8 +266,6 @@ fn fixture_row_empty(root: &Path, group: i32, complete: bool) -> io::Result<bool
 mod adapter_io;
 #[path = "source_ownership/admission.rs"]
 mod admission;
-#[path = "source_ownership/cancellable_start.rs"]
-mod cancellable_start;
 #[path = "source_ownership/completion.rs"]
 mod completion;
 #[path = "source_ownership/crossprocess.rs"]

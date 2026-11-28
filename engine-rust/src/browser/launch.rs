@@ -85,7 +85,7 @@ fn open_selected(
         message: error.to_string(),
     };
     session.check_startup_cancelled().map_err(cancelled)?;
-    options::validate_backend(&profile, backend).map_err(|error| StartupFailed {
+    super::provider::validate_backend(&profile, backend).map_err(|error| StartupFailed {
         kind: "incompatible".into(),
         message: error.to_string(),
     })?;

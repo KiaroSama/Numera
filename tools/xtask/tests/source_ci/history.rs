@@ -442,7 +442,7 @@ fn caller_bridge_controls() -> TestResult {
     assert_eq!(bridge.receipt["after_sha256"], ci::sha(&bridge.bytes));
     assert_eq!(
         bridge.receipt["request_snapshot_caller_rollback"],
-        ci::sha(&before) == "6e12619ba12661ebc352c1fdab9b2ce346e0cbe085ac81c4a68c61346ee7c6ea"
+        ci::sha(&before) == "8160f8d24704455a484dc6d20c48add675e7bae0c5bc312dabc2eaf5385473e8"
     );
     assert!(!String::from_utf8_lossy(&bridge.bytes).contains("list_for_reconciliation"));
     assert_eq!(
@@ -726,9 +726,8 @@ fn capture_caller_controls() -> TestResult {
     );
     assert_eq!(
         ci::sha(&bridges[1].1.bytes),
-        // Only the reviewed current adapter's receipt/environment additions
-        // changed these bytes; both exact historical pipe aliases remain.
-        "4f20c0337252486895624c94b6530853f1917440f4b0b45530d1d391f1e801cc"
+        // The current adapter changed. Both historical pipe aliases remain exact.
+        "ecedb4287d3976e5feb7547f411a882defd1765faa279d72c8c7a5f6e2e7b90a"
     );
     assert_eq!(fs::read(root.join(PRIMARY))?, primary_before);
     assert_eq!(ci::sha(&selected), case.files[PRIMARY]);

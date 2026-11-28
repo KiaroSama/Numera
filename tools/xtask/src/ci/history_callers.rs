@@ -12,10 +12,10 @@ use std::{fs, path::Path};
 const HTTP: &str = "engine-rust/src/http/profile_routes.rs";
 const TREE: &str = "engine-rust/src/ownership/tree.rs";
 const SESSION: &str = "engine-rust/src/ownership/session.rs";
-// Reviewed current callers retain separately grouped browser receipts and
-// retry dropped sessions with their original tree and update reservation.
+// Reviewed current callers retain grouped browser receipts and retry dropped
+// sessions with the original tree and reservation. Cancellation precedes spawn.
 // Historical tree/claim/parser blobs and their named assertions stay frozen.
-const SESSION_CLASSIFIED: &str = "eaa81b9ae06b3bdc1ca89bca2deaced4bca94aa3e4eb40b54c6d3fe0abdfe363";
+const SESSION_CLASSIFIED: &str = "2a4ce408eb3d6f555a107f4d43add11cf118fdbdf6a7bdcca69dd9039a126c46";
 const UNIT_REPORT_CURRENT: &str =
     "11032b8cd83cca03b9a36d820c20be5e3f1375d38c0342a8b497d1beedb6c778";
 const MACOS_TREE: &str = "201260e01da09fea13951ba61ab0265faa68499554d4cfefaf712a179dc8b36b";
@@ -350,11 +350,11 @@ pub fn additional(root: &Path, case: &Case) -> Result<Vec<(String, Replacement)>
             root,
             case,
             path,
-            "ec90ea5ae635ff2f2b3188f60b7a74356ff3e25d034ac1d19f299a482050fc24",
+            "e0beb21a665fcf2dc5b560f06ac2d6e5b04057543c98db346c75bca954aad99b",
         )?;
         let options = fs::read(root.join("engine-rust/src/browser/options.rs"))?;
         if super::sha(&options)
-            != "1719e075377820670a5937bfc818cf5768d9692b5e638a2800d0e5ce9fc82e35"
+            != "9d8f60ec952fb90b5811672ade866c0331e51de9a12a894868bbf98ba24c5557"
         {
             return fail("Registered options wrapper changed");
         }
@@ -389,7 +389,7 @@ pub fn additional(root: &Path, case: &Case) -> Result<Vec<(String, Replacement)>
         )?;
         let current = fs::read(root.join("engine-rust/src/mcp_command.rs"))?;
         if super::sha(&current)
-            != "a983386b95f5ce5edd9cbad99841a96eaf3430c22263ff8544c3cd83ae027365"
+            != "f2feafcd01a9b65fa19ebb26f98b0f32f9c53f15327098798d062ed5de6c7214"
         {
             return fail("Current finite child-command preparation changed");
         }
@@ -501,7 +501,7 @@ fn log_retention_callers(
         // The reviewed current caller adds private argument/framing modules;
         // the selected historical runtime log bytes and constructor bridge
         // remain exact and unchanged.
-        "1c5dbfb990b5641338332a2d87371ac6b13e0582ab50092b9d42c2b0575098b5",
+        "bc6c216e93f2d3ff97f4933dfaace766fef8dbb24ea502571bd1c10fe7a0a56e",
     )?;
     let current = fs::read(root.join(RUNTIME_LOG))?;
     let current_sha = super::sha(&current);
@@ -530,7 +530,7 @@ fn log_retention_callers(
     replacement.receipt["included_source_sha256"] = current_sha.into();
     replacement.receipt["included_fragment_sha256"] = super::sha(constructor.as_bytes()).into();
     replacement.receipt["reviewed_current_caller_change"] =
-        "Private detached argument and generic credential framing modules were added; no runtime log bridge or historical assertion was changed.".into();
+        "The library declares the integrations module. The runtime log constructor bridge and historical assertion are unchanged.".into();
     replacement.receipt["reason"] = "The original retention fixture opens files through the exact frozen module. Only later recovery callers use the current fileless constructor.".into();
     Ok((path.into(), replacement))
 }

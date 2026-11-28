@@ -116,7 +116,7 @@ pub fn additional_callers(root: &Path, case: &Case) -> Result<Vec<(String, Repla
     let mut patches = Vec::new();
     let snapshot_rollback = match sha(&bytes).as_str() {
         "84c9dfa6892383e2d598fdfb43a246c9bd9e42688776daeb2ec648a561072552" => false,
-        "6e12619ba12661ebc352c1fdab9b2ce346e0cbe085ac81c4a68c61346ee7c6ea" => {
+        "8160f8d24704455a484dc6d20c48add675e7bae0c5bc312dabc2eaf5385473e8" => {
             patches.extend(snapshot_caller_patches());
             true
         }

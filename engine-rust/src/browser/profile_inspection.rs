@@ -1,5 +1,5 @@
 use crate::{
-    browser::{effective_identity, options, registry::OptionsFamily},
+    browser::{effective_identity, provider, registry::OptionsFamily},
     ownership::claims,
     storage::{
         locks::SessionLease,
@@ -23,7 +23,7 @@ pub(crate) fn capabilities(repo: &ProfileRepo, id: &str, now: f64) -> Result<Val
     } else {
         &profile.engine
     };
-    let report = options::backend_capability_report(&profile, backend)?;
+    let report = provider::backend_capability_report(&profile, backend)?;
     Ok(serde_json::to_value(report).map_err(io::Error::other)?)
 }
 

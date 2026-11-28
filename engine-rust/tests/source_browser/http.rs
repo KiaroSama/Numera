@@ -41,20 +41,6 @@ impl Http {
         Self { runtime, app }
     }
     pub fn request(&self, method: &str, path: &str, body: Value) -> Value {
-        let (status, payload) = self.request_status(method, path, body);
-        assert_eq!(
-            status,
-            axum::http::StatusCode::OK,
-            "HTTP {status}: {payload}"
-        );
-        payload
-    }
-    pub fn request_status(
-        &self,
-        method: &str,
-        path: &str,
-        body: Value,
-    ) -> (axum::http::StatusCode, Value) {
         self.runtime.block_on(async {
             let request = Request::builder()
                 .method(method)
@@ -76,13 +62,12 @@ impl Http {
             let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024)
                 .await
                 .expect("browser contract");
-            let payload = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-                panic!(
-                    "HTTP {status} did not return JSON: {}",
-                    String::from_utf8_lossy(&bytes)
-                )
-            });
-            (status, payload)
+            assert!(
+                status == axum::http::StatusCode::OK,
+                "HTTP {status}: {}",
+                String::from_utf8_lossy(&bytes)
+            );
+            serde_json::from_slice(&bytes).expect("browser contract")
         })
     }
 }

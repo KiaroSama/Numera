@@ -1,23 +1,43 @@
-use super::*;
+#![cfg(all(
+    feature = "test-support",
+    feature = "native-product",
+    feature = "native-browser"
+))]
+
+use numera_core::{
+    browser::runtime::Runtime, ownership::registry::Registry, storage::schedules::ScheduleStore,
+};
+use serde_json::json;
+use std::{fs, path::Path, sync::Arc};
+mod common;
 use numera_core::{http::scheduler::Scheduler, storage::schedules::ScheduleStoreError};
 use sha2::{Digest, Sha256};
 
+fn runtime(root: &Path) -> Runtime {
+    Runtime {
+        adapter: root.join("unused-browser-adapter"),
+        cwd: root.to_owned(),
+        home: root.to_owned(),
+        logs: root.join("logs"),
+        country: None,
+        relay: None,
+        binary_options: Default::default(),
+        registry: None,
+        deployment: None,
+    }
+}
+
 #[test]
 fn corrupt_schedules_are_preserved_by_all_operations() {
-    let temp = temp();
+    let temp =
+        common::TempDirectory::new("schedule-corruption").expect("temporary schedule fixture");
     let root = temp.path();
     let path = root.join("schedules.json");
     let store = ScheduleStore::new(root.to_owned());
     let host = "schedule-corruption-test";
     let registry = Arc::new(Registry::new(root.to_owned(), host.into(), None).expect("registry"));
-    let scheduler = Scheduler::new(
-        root.to_owned(),
-        None,
-        host.into(),
-        registry,
-        lifecycle::runtime(root),
-    )
-    .expect("scheduler");
+    let scheduler = Scheduler::new(root.to_owned(), None, host.into(), registry, runtime(root))
+        .expect("scheduler");
     let request = json!({"everyHours":12,"minutes":5,"preset":"general"});
 
     assert!(

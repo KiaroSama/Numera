@@ -1,4 +1,4 @@
-use crate::browser::options::disables_chromium_sandbox;
+use crate::browser::provider::disables_chromium_sandbox;
 use serde_json::{Map, Value};
 use std::io;
 

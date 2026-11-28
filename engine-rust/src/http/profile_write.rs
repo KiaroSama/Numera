@@ -5,7 +5,8 @@ use super::{
 };
 use crate::{
     browser::{
-        options::backend_capability_report, provider::UnsupportedBackend, registry::OptionsFamily,
+        provider::{BackendCapabilityReport, UnsupportedBackend, backend_capability_report},
+        registry::OptionsFamily,
     },
     conversion::{secret_intent, to_engine, truth},
     storage::{archive_paths::random_hex, config::ConfigStore, paths::safe_id, repo::RepoError},
@@ -85,7 +86,7 @@ pub(super) fn extensions(record: &mut Value, config: &ConfigStore) -> Result<(),
 pub(super) fn backend_report(
     record: &Value,
     now: f64,
-) -> Result<Option<crate::browser::options::BackendCapabilityReport>, RepoError> {
+) -> Result<Option<BackendCapabilityReport>, RepoError> {
     let mut profile = to_engine(record, now)
         .map_err(|error| RepoError::UnconvertibleProfile(error.to_string()))?;
     if OptionsFamily::builtin(&profile.engine).is_none() {
@@ -113,7 +114,7 @@ fn check_backend(record: &Value, now: f64) -> Result<(), RepoError> {
     Ok(())
 }
 
-pub(super) fn incompatible(report: &crate::browser::options::BackendCapabilityReport) -> Response {
+pub(super) fn incompatible(report: &BackendCapabilityReport) -> Response {
     (
         StatusCode::UNPROCESSABLE_ENTITY,
         Json(serde_json::json!({

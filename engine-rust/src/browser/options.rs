@@ -1,7 +1,6 @@
-pub use super::provider::{BackendCapabilityReport, FieldSupport};
-use super::{
-    provider::{MigrationStatus, UnsupportedBackend},
-    registry::OptionsFamily,
+use super::provider::disables_chromium_sandbox;
+pub use super::provider::{
+    BackendCapabilityReport, FieldSupport, backend_capability_report, validate_backend,
 };
 use crate::{devices::catalog, identity, models::Profile, validation};
 use serde_json::{Value, json};
@@ -17,10 +16,6 @@ const RESOLVERS: [(&str, &str); 8] = [
     ("94.140.14.14", "https://dns.adguard-dns.com/dns-query"),
     ("208.67.222.222", "https://doh.opendns.com/dns-query"),
 ];
-
-pub(crate) fn disables_chromium_sandbox(arg: &str) -> bool {
-    arg.split_once('=').map_or(arg, |(switch, _)| switch) == "--no-sandbox"
-}
 
 fn dns_args(profile: &Profile) -> io::Result<Vec<String>> {
     let dns = crate::pool::trim(&profile.dns);
@@ -73,101 +68,6 @@ fn geolocation(profile: &Profile) -> io::Result<Option<Value>> {
     Ok(Some(
         json!({"latitude":coords[0], "longitude":coords[1], "accuracy":60}),
     ))
-}
-
-pub fn backend_capability_report(
-    profile: &Profile,
-    backend: &str,
-) -> io::Result<BackendCapabilityReport> {
-    let family = OptionsFamily::builtin(backend)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Unknown engine"))?;
-    let fp = &profile.fingerprint;
-    let firefox = family == OptionsFamily::Camoufox;
-    let supported_os = matches!(fp.os.as_str(), "windows" | "macos" | "linux");
-    let compatible = !firefox || (supported_os && !fp.is_mobile);
-    let partial = |reason: &str| FieldSupport::Partial {
-        reason: reason.into(),
-    };
-    let unsupported = |reason: &str| FieldSupport::Unsupported {
-        reason: reason.into(),
-    };
-    let os_support = if !compatible {
-        unsupported("Camoufox generates desktop identities only")
-    } else if family == OptionsFamily::Cloak {
-        partial("Cloak selects its fingerprint platform independently of the requested OS")
-    } else if !firefox {
-        partial("Chromium projects device settings; it does not change the engine or host OS")
-    } else {
-        FieldSupport::Applied
-    };
-    let fields = [
-        ("os", os_support),
-        (
-            "device",
-            if !compatible {
-                unsupported("Camoufox does not emulate mobile devices")
-            } else if firefox {
-                partial("Camoufox generates its own desktop hardware and screen")
-            } else if family == OptionsFamily::Cloak {
-                partial(
-                    "Cloak uses the requested viewport but does not apply mobile or touch settings",
-                )
-            } else {
-                FieldSupport::Applied
-            },
-        ),
-        (
-            "user_agent",
-            if firefox {
-                partial("Camoufox generates a Firefox user agent for the requested desktop OS")
-            } else {
-                FieldSupport::Applied
-            },
-        ),
-        (
-            "locale",
-            if firefox {
-                partial("Camoufox resolves locale using its own configuration and optional GeoIP")
-            } else {
-                FieldSupport::Applied
-            },
-        ),
-        (
-            "timezone",
-            if firefox {
-                partial("Camoufox resolves timezone from its own locale and GeoIP configuration")
-            } else {
-                FieldSupport::Applied
-            },
-        ),
-    ]
-    .into_iter()
-    .map(|(key, support)| (key.into(), support))
-    .collect();
-    Ok(BackendCapabilityReport {
-        engine_family: if firefox { "firefox" } else { "chromium" }.into(),
-        requested_os: fp.os.clone(),
-        requested_mobile: fp.is_mobile,
-        effective_os: (compatible && family != OptionsFamily::Cloak).then(|| fp.os.clone()),
-        fields,
-        compatible,
-        migration_status: if compatible {
-            MigrationStatus::Current
-        } else {
-            MigrationStatus::RequiresMigration
-        },
-    })
-}
-
-pub fn validate_backend(profile: &Profile, backend: &str) -> io::Result<BackendCapabilityReport> {
-    let report = backend_capability_report(profile, backend)?;
-    if !report.compatible {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            UnsupportedBackend(report),
-        ));
-    }
-    Ok(report)
 }
 
 /// Build SDK options from a current, already IP-resolved profile. Resource paths
