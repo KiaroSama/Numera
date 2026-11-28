@@ -83,10 +83,8 @@ pub fn parse_line(line: &str) -> Option<Value> {
     let kind = match scheme.as_str() {
         "http" => "HTTP",
         "https" => "HTTPS",
-        "socks" | "socks5" => "SOCKS5",
-        "socks5h" => "SOCKS5H",
-        "socks4" => "SOCKS4",
-        "socks4a" => "SOCKS4A",
+        "socks" | "socks5" | "socks5h" => "SOCKS5",
+        "socks4" | "socks4a" => "SOCKS4",
         _ => "",
     };
     Some(

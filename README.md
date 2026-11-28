@@ -11,7 +11,7 @@
 [![Version](https://img.shields.io/github/v/tag/KiaroSama/Numera-Browser?style=flat-square&color=16a34a&label=Version)](https://github.com/KiaroSama/Numera-Browser/tags)
 [![Latest release](https://img.shields.io/github/v/release/KiaroSama/Numera-Browser?style=flat-square&color=a21caf)](https://github.com/KiaroSama/Numera-Browser/releases)
 [![Native tests](https://img.shields.io/github/actions/workflow/status/KiaroSama/Numera-Browser/rust-candidate.yml?style=flat-square&color=65a30d)](#development-and-verification)
-[![Rust 1.100.0](https://img.shields.io/badge/Rust-1.100.0-8b5cf6?style=flat-square)](rust-toolchain.toml)
+[![Rust 1.100.1](https://img.shields.io/badge/Rust-1.100.1-8b5cf6?style=flat-square)](rust-toolchain.toml)
 [![Windows and Linux: x64 and arm64](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%28x64%20%26%20arm64%29-0891b2?style=flat-square)](#install)
 [![MSI, AppImage, DEB and CLI-only](https://img.shields.io/badge/Installer-MSI%20%7C%20AppImage%20%7C%20DEB%20%7C%20CLI--only-ea580c?style=flat-square)](#install)
 [![Documentation](https://img.shields.io/badge/Docs-setup-0d9488?style=flat-square)](docs/setup.md)
@@ -123,7 +123,7 @@ installation, find the CLI under `engine/` and use the same data root as the das
 
 ### Source build
 
-From the repository root, with Rust 1.100.0 and the [build prerequisites](docs/setup.md#from-source):
+From the repository root, with Rust 1.100.1 and the [build prerequisites](docs/setup.md#from-source):
 
 ```bash
 export PLAYWRIGHT_SKIP_DRIVER_DOWNLOAD=1

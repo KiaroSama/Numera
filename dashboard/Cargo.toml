@@ -2,7 +2,7 @@
 name = "numera-dashboard"
 version = "0.38.0"
 edition = "2024"
-rust-version = "1.100.0"
+rust-version = "1.100.1"
 license-file = "../LICENSE"
 description = "Numera Browser dashboard, implemented in Rust and WebAssembly"
 

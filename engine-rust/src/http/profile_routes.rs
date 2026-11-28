@@ -240,7 +240,7 @@ pub(super) fn decorate(state: &Profiles, mut profile: Value, now: f64) -> Result
     let requested_os = profile["os"].as_str().unwrap_or("Windows");
     if profile["engine"] == "camoufox"
         && !matches!(requested_os, "Windows" | "windows" | "macOS" | "Linux")
-        && let Some(report) = super::profile_write::backend_report(&profile, now)?
+        && let Some(report) = crate::browser::profile_inspection::backend_report(&profile, now)?
         && !report.compatible
     {
         profile["migration_status"] =

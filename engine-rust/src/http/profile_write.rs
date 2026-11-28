@@ -4,11 +4,8 @@ use super::{
     request_body::ObjectBody,
 };
 use crate::{
-    browser::{
-        provider::{BackendCapabilityReport, UnsupportedBackend, backend_capability_report},
-        registry::OptionsFamily,
-    },
-    conversion::{secret_intent, to_engine, truth},
+    browser::{profile_inspection::backend_report, provider::UnsupportedBackend},
+    conversion::{secret_intent, truth},
     storage::{archive_paths::random_hex, config::ConfigStore, paths::safe_id, repo::RepoError},
 };
 use axum::{
@@ -83,28 +80,6 @@ pub(super) fn extensions(record: &mut Value, config: &ConfigStore) -> Result<(),
     }
     Ok(())
 }
-pub(super) fn backend_report(
-    record: &Value,
-    now: f64,
-) -> Result<Option<BackendCapabilityReport>, RepoError> {
-    let mut profile = to_engine(record, now)
-        .map_err(|error| RepoError::UnconvertibleProfile(error.to_string()))?;
-    if OptionsFamily::builtin(&profile.engine).is_none() {
-        return Ok(None);
-    }
-    if profile.engine == "camoufox"
-        && let Some(requested) = record["os"].as_str().filter(|os| !os.is_empty())
-        && !matches!(
-            requested,
-            "Windows" | "windows" | "macOS" | "Linux" | "Android" | "iOS"
-        )
-    {
-        // The dashboard converter otherwise substitutes Windows for unknown labels.
-        profile.fingerprint.os = requested.into();
-    }
-    Ok(Some(backend_capability_report(&profile, &profile.engine)?))
-}
-
 fn check_backend(record: &Value, now: f64) -> Result<(), RepoError> {
     if let Some(report) = backend_report(record, now)?
         && !report.compatible
@@ -114,24 +89,13 @@ fn check_backend(record: &Value, now: f64) -> Result<(), RepoError> {
     Ok(())
 }
 
-pub(super) fn incompatible(report: &BackendCapabilityReport) -> Response {
-    (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        Json(serde_json::json!({
-            "detail": "Camoufox requires a Windows, macOS, or Linux desktop profile",
-            "capability_report": report,
-        })),
-    )
-        .into_response()
-}
-
 fn write_error(error: RepoError) -> Response {
     if let RepoError::Io(ref error) = error
         && let Some(unsupported) = error
             .get_ref()
             .and_then(|inner| inner.downcast_ref::<UnsupportedBackend>())
     {
-        return incompatible(&unsupported.0);
+        return profile_fields::incompatible_backend(&unsupported.0);
     }
     profile_errors::storage(error)
 }

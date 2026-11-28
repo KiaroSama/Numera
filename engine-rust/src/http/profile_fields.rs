@@ -245,3 +245,17 @@ pub fn complete(
     }
     Ok(record)
 }
+
+pub(super) fn incompatible_backend(
+    report: &crate::browser::provider::BackendCapabilityReport,
+) -> axum::response::Response {
+    use axum::{Json, http::StatusCode, response::IntoResponse};
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({
+            "detail": "Camoufox requires a Windows, macOS, or Linux desktop profile",
+            "capability_report": report,
+        })),
+    )
+        .into_response()
+}

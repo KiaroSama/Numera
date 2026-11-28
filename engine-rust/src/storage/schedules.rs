@@ -57,11 +57,17 @@ impl ScheduleStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error.into()),
         };
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| self.corrupted("stored schedules are not UTF-8"))?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Stored schedules are not UTF-8; nothing was written",
+            )
+        })?;
         match serde_json::from_str::<Value>(text) {
             Ok(Value::Array(rows)) => Ok(rows),
-            Ok(_) => Err(self.corrupted("stored schedules are not an array")),
+            Ok(_) => Err(RepoError::InvalidRecord(
+                "Stored schedules are not an array; nothing was written".into(),
+            )),
             Err(error) => Err(self.corrupted(format!(
                 "invalid JSON at line {}, column {}",
                 error.line(),

@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
       - run: cargo build --manifest-path tools/xtask/Cargo.toml --locked
       - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci coverage
       - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci release plan
@@ -82,7 +82,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
       - run: cargo build --manifest-path tools/xtask/Cargo.toml --locked
       - name: Require every independent prerequisite and signed build
         env:

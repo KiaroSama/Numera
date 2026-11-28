@@ -16,6 +16,31 @@ fn profile(repo: &ProfileRepo, id: &str, now: f64) -> Result<crate::models::Prof
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Profile not found").into())
 }
 
+pub(crate) fn backend_report(
+    record: &Value,
+    now: f64,
+) -> Result<Option<provider::BackendCapabilityReport>, RepoError> {
+    let mut profile = crate::conversion::to_engine(record, now)
+        .map_err(|error| RepoError::UnconvertibleProfile(error.to_string()))?;
+    if OptionsFamily::builtin(&profile.engine).is_none() {
+        return Ok(None);
+    }
+    if profile.engine == "camoufox"
+        && let Some(requested) = record["os"].as_str().filter(|os| !os.is_empty())
+        && !matches!(
+            requested,
+            "Windows" | "windows" | "macOS" | "Linux" | "Android" | "iOS"
+        )
+    {
+        // The dashboard converter otherwise substitutes Windows for unknown labels.
+        profile.fingerprint.os = requested.into();
+    }
+    Ok(Some(provider::backend_capability_report(
+        &profile,
+        &profile.engine,
+    )?))
+}
+
 pub(crate) fn capabilities(repo: &ProfileRepo, id: &str, now: f64) -> Result<Value, RepoError> {
     let profile = profile(repo, id, now)?;
     let backend = if profile.engine.is_empty() {

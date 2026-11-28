@@ -9,7 +9,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-const RUSTC_SOURCE_ROOT: &str = "/rustc/0ef1bc386059596dada8fb65b50425aab2ea637a";
+const RUSTC_SOURCE_ROOT: &str = "/rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf";
 const BINDGEN: &str = "wasm-bindgen 0.2.129";
 const BINARYEN: &str = "wasm2js version 133 (version_133)";
 const BINARYEN_ARCHIVE: &str = "https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz";
@@ -389,6 +389,7 @@ fn main() -> Result<()> {
     receipt_bytes.push(b'\n');
     numera_browser_page::artifact::validate(repo, output.as_bytes(), &receipt)?;
     fs::write(build.join("receipt.actual.json"), &receipt_bytes)?;
+    fs::write(build.join("runtime.actual.js"), &output)?;
     let generated = options.output;
     if options.check {
         let artifact_matches = fs::read(generated.join("runtime.js"))? == output.as_bytes();

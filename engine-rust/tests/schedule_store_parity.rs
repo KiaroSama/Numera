@@ -1,15 +1,38 @@
-use numera_core::storage::schedules::{ScheduleStore, due_schedules, next_run_at};
+use numera_core::storage::{
+    repo::RepoError,
+    schedules::{ScheduleStore, ScheduleStoreError, due_schedules, next_run_at},
+};
 use serde_json::Value;
-use std::fs;
+use std::{fs, io, path::Path};
 mod common;
 #[path = "support/platform_text.rs"]
 mod platform_text;
 
+fn assert_b04_corruption<T: std::fmt::Debug>(
+    result: Result<T, RepoError>,
+    path: &Path,
+) -> io::Result<()> {
+    // B04 deliberately refuses the malformed JSON the source treated as an empty store.
+    let RepoError::Io(error) = result.expect_err("B04 must refuse malformed JSON") else {
+        panic!("B04 must return a typed corruption error");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(matches!(
+        error.get_ref().and_then(|cause| cause.downcast_ref()),
+        Some(ScheduleStoreError::Corrupted { path: found, reason })
+            if found == path && reason.contains("invalid JSON")
+    ));
+    assert_eq!(
+        fs::read(path)?,
+        b"{broken",
+        "B04 must preserve the stored bytes"
+    );
+    Ok(())
+}
+
 #[test]
 fn schedule_text_admission_matches_original_without_replacing_bytes()
 -> Result<(), Box<dyn std::error::Error>> {
-    use numera_core::storage::repo::RepoError;
-
     let temporary = common::TempDirectory::new("schedule-text-admission")?;
     // Frozen immutable source observation; all native assertions below remain live.
     let cases: Vec<Value> = serde_json::from_str(include_str!(
@@ -58,6 +81,14 @@ fn schedule_text_admission_matches_original_without_replacing_bytes()
                 .map(|value| value.unwrap_or(Value::Null)),
             _ => return Err("Unknown schedule operation".into()),
         };
+        if raw.as_deref() == Some(b"{broken") {
+            assert!(
+                case["error"].is_null(),
+                "Source syntax case changed: {index}"
+            );
+            assert_b04_corruption(result, &path)?;
+            continue;
+        }
         assert_eq!(
             result.is_err(),
             !case["error"].is_null(),
@@ -117,8 +148,6 @@ fn schedule_text_admission_matches_original_without_replacing_bytes()
 #[test]
 fn mark_run_matches_original_result_claim_clearing_and_exact_bytes()
 -> Result<(), Box<dyn std::error::Error>> {
-    use numera_core::storage::repo::RepoError;
-
     let temporary = common::TempDirectory::new("schedule-mark-run")?;
     // Frozen immutable source observation; all native assertions below remain live.
     let cases: Vec<Value> = serde_json::from_str(include_str!(
@@ -137,6 +166,14 @@ fn mark_run_matches_original_result_claim_clearing_and_exact_bytes()
             case["id"].as_str().ok_or("Schedule ID missing")?,
             case["when"].as_f64().ok_or("Run timestamp missing")?,
         );
+        if raw.as_deref() == Some(b"{broken") {
+            assert!(
+                case["error"].is_null(),
+                "Source syntax case changed: {index}"
+            );
+            assert_b04_corruption(result, &path)?;
+            continue;
+        }
         match result {
             Ok(value) => {
                 assert!(

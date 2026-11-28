@@ -62,7 +62,7 @@ Stop owned sessions before copying live browser storage. Protect backups like cr
 
 ## From source
 
-Requirements: Rust **1.100.0** (pinned by `rust-toolchain.toml`), the
+Requirements: Rust **1.100.1** (pinned by `rust-toolchain.toml`), the
 `wasm32-unknown-unknown` target and `wasm-bindgen-cli` **0.2.129**. Desktop
 builds also require Tauri CLI **2.12.5** and the platform's WebView development
 libraries. Complete portable bundles include their vendor driver executables

@@ -263,7 +263,8 @@ impl JobStore {
                 "Job completion time must be finite",
             ));
         }
-        let path = self.path(id)?.with_extension("exit");
+        let identity = self.path(id)?;
+        let path = identity.with_extension("exit");
         let mut outcome = read(&path)?;
         let result = serde_json::to_value(JobResult {
             state: if code == 0 { "done" } else { "failed" },
@@ -274,9 +275,9 @@ impl JobStore {
         if let Value::Object(result) = result {
             outcome.extend(result);
         }
-        if self
-            .record(id)?
-            .is_some_and(|record| record.get("command").and_then(Value::as_str) == Some("workflow"))
+        // An unreadable identity must not prevent the child exit from being recorded.
+        if read(&identity)
+            .is_ok_and(|record| record.get("command").and_then(Value::as_str) == Some("workflow"))
         {
             use crate::browser::workflows::WorkflowOutcome;
             let workflow = match code {

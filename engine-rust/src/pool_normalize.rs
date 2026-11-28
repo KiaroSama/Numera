@@ -87,7 +87,7 @@ pub fn normalize(entry: &Value) -> io::Result<Value> {
         "HTTP".into()
     }
     .to_uppercase();
-    if !["HTTP", "HTTPS", "SOCKS4", "SOCKS4A", "SOCKS5", "SOCKS5H"].contains(&proxy_type.as_str()) {
+    if !["HTTP", "HTTPS", "SOCKS4", "SOCKS5"].contains(&proxy_type.as_str()) {
         return Err(invalid(format!(
             "unsupported proxy type {}; expected one of HTTP, HTTPS, SOCKS4, SOCKS5",
             repr(&Value::String(proxy_type))

@@ -32,7 +32,7 @@ pub fn run(
                 .and_then(Value::as_str)
                 .ok_or_else(|| RepoError::Message("Job ID missing".into()))?;
             let Some(mut record) = jobs.get(id, now)? else {
-                return Ok(Outcome::failed("no job with that id"));
+                return Ok(Outcome::failed(format!("no job with id '{id}'")));
             };
             if action == "stop" {
                 record = jobs

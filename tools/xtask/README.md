@@ -13,7 +13,7 @@ arm64 target on a matching native CI runner.
 
 ## Provision the build host
 
-- Install Rust **1.100.0**, the `wasm32-unknown-unknown` target and
+- Install Rust **1.100.1**, the `wasm32-unknown-unknown` target and
   `wasm-bindgen-cli` **0.2.129** before building.
 - For desktop builds, install `tauri-cli` **2.12.5** with Cargo. Linux requires
   WebKitGTK 4.1/GTK3 development packages and AppImage/deb prerequisites.

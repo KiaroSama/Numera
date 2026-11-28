@@ -2,7 +2,7 @@
 name = "numera-desktop"
 version = "0.38.0"
 edition = "2021"
-rust-version = "1.100.0"
+rust-version = "1.100.1"
 description = "Numera Browser desktop shell"
 license-file = "../../LICENSE"
 publish = false

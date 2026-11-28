@@ -71,19 +71,31 @@ fn corrupt_schedules_are_preserved_by_all_operations() {
         fs::write(&path, bytes).expect("write corrupt fixture");
         let sha = Sha256::digest(bytes);
         let unchanged = |error: numera_core::storage::repo::RepoError| {
-            let numera_core::storage::repo::RepoError::Io(error) = error else {
-                panic!("unexpected schedule error: {error}");
-            };
-            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
-            let Some(ScheduleStoreError::Corrupted {
-                path: found,
-                reason: detail,
-            }) = error.get_ref().and_then(|error| error.downcast_ref())
-            else {
-                panic!("missing typed corruption: {error}");
-            };
-            assert_eq!(found, &path);
-            assert!(detail.contains(reason), "{detail}");
+            use numera_core::storage::repo::RepoError;
+            match (reason, error) {
+                ("not an array", RepoError::InvalidRecord(detail)) => {
+                    assert!(detail.contains(reason));
+                }
+                ("not UTF-8", RepoError::Io(error)) => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+                    assert!(error.to_string().contains(reason));
+                    assert!(
+                        error
+                            .get_ref()
+                            .and_then(|cause| cause.downcast_ref::<ScheduleStoreError>())
+                            .is_none()
+                    );
+                }
+                ("invalid JSON", RepoError::Io(error)) => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+                    assert!(
+                        matches!(error.get_ref().and_then(|cause| cause.downcast_ref()),
+                        Some(ScheduleStoreError::Corrupted { path: found, reason: detail })
+                            if found == &path && detail.contains(reason))
+                    );
+                }
+                _ => panic!("Unexpected schedule error"),
+            }
             let after = fs::read(&path).expect("read original bytes");
             assert_eq!(after, bytes);
             assert_eq!(Sha256::digest(&after), sha);

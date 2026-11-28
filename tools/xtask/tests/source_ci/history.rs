@@ -442,7 +442,7 @@ fn caller_bridge_controls() -> TestResult {
     assert_eq!(bridge.receipt["after_sha256"], ci::sha(&bridge.bytes));
     assert_eq!(
         bridge.receipt["request_snapshot_caller_rollback"],
-        ci::sha(&before) == "8160f8d24704455a484dc6d20c48add675e7bae0c5bc312dabc2eaf5385473e8"
+        ci::sha(&before) == "a0d5c17b5a315e2c15ff13370dd27160afb63dd5993cbcfd7f4e9b22e592da08"
     );
     assert!(!String::from_utf8_lossy(&bridge.bytes).contains("list_for_reconciliation"));
     assert_eq!(

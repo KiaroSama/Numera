@@ -6,6 +6,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [0.38.0] - 2026-11-28
 
+- Pin Rust 1.100.1 for local builds and CI.
 - Sync the native Windows titlebar with the dashboard theme. Stop selected windows in cancellable batches and report each failure.
 - Verify TLS to HTTPS upstream proxies before sending proxy credentials. Reject unsupported Camoufox mobile settings and retain effective identity metadata across launches.
 - Distinguish failed and incompatible signed-update checks from a current installation. Preserve workflow outcomes, including partial completion, cancellation and unknown results.
