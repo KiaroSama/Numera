@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     thread::{self, JoinHandle},
 };
@@ -11,6 +12,31 @@ use zeroize::Zeroizing;
 
 const MAX_LINE: usize = 1024 * 1024;
 const MAX_DEPTH: usize = 12;
+
+#[derive(serde::Serialize)]
+pub(crate) struct JobSummary<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) argv: &'a Value,
+    pub(crate) command: &'a Value,
+    pub(crate) profile: &'a Value,
+    pub(crate) log: PathBuf,
+    pub(crate) started: &'a Value,
+    pub(crate) units: PathBuf,
+}
+
+impl JobSummary<'_> {
+    pub(crate) fn from_launch<'a>(id: &'a str, request: &'a Value, path: &Path) -> JobSummary<'a> {
+        JobSummary {
+            id,
+            argv: &request["argv"],
+            command: &request["command"],
+            profile: &request["profile"],
+            log: path.with_extension("log"),
+            started: &request["started"],
+            units: path.with_extension("units"),
+        }
+    }
+}
 
 pub(crate) struct Redactor(Zeroizing<Vec<String>>);
 

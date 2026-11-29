@@ -1,8 +1,8 @@
 //! Detached startup ownership and child reaping for short and long-lived callers.
-use crate::job_supervisor::{read, record_location, remove};
+use crate::job_supervisor::{JobSummary, read, record_location, remove};
 use crate::{
     job_arguments,
-    jobs::{JobStore, JobSummary, child_argv},
+    jobs::{JobStore, child_argv},
     ownership::{identity, recorded_tree},
     storage::{atomic::write_json, paths::safe_id},
 };

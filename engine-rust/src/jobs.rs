@@ -116,31 +116,6 @@ fn read(path: &Path) -> io::Result<Map<String, Value>> {
         .unwrap_or_default())
 }
 #[derive(serde::Serialize)]
-pub(crate) struct JobSummary<'a> {
-    pub(crate) id: &'a str,
-    pub(crate) argv: &'a Value,
-    pub(crate) command: &'a Value,
-    pub(crate) profile: &'a Value,
-    pub(crate) log: PathBuf,
-    pub(crate) started: &'a Value,
-    pub(crate) units: PathBuf,
-}
-
-impl JobSummary<'_> {
-    pub(crate) fn from_launch<'a>(id: &'a str, request: &'a Value, path: &Path) -> JobSummary<'a> {
-        JobSummary {
-            id,
-            argv: &request["argv"],
-            command: &request["command"],
-            profile: &request["profile"],
-            log: path.with_extension("log"),
-            started: &request["started"],
-            units: path.with_extension("units"),
-        }
-    }
-}
-
-#[derive(serde::Serialize)]
 struct JobResult {
     state: &'static str,
     exit: i32,

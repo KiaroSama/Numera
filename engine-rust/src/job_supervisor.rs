@@ -5,13 +5,13 @@ mod diagnostics;
 pub use crate::job_spawn::{SpawnFailure, SpawnOptions, retry_retained};
 use crate::{
     job_arguments,
-    jobs::{JobStore, JobSummary, child_argv},
+    jobs::{JobStore, child_argv},
     native_entry::now,
     ownership::{identity, recorded_tree, tree::OwnedTree},
     runtime_log::RuntimeLog,
     storage::{atomic::write_json, locks::DataLock, paths::safe_id},
 };
-pub(crate) use diagnostics::Redactor;
+pub(crate) use diagnostics::{JobSummary, Redactor};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
