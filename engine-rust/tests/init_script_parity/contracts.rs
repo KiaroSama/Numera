@@ -1,6 +1,6 @@
 use super::*;
 use numera_core::{
-    browser::{adapter, hints, options},
+    browser::{adapter, hints, options, provider::UnsupportedBackend},
     models::Profile,
     page_runtime::{self, Program},
 };
@@ -236,7 +236,19 @@ pub(super) fn frames(fp: &Fingerprint, script: &str) -> Result<()> {
             &[],
             &[],
             None,
-        )?;
+        );
+        if backend == "camoufox" && (fp.is_mobile || matches!(fp.os.as_str(), "android" | "ios")) {
+            let error = options.expect_err("Camoufox must reject mobile fingerprints");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            let unsupported = error
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<UnsupportedBackend>())
+                .ok_or("Typed Camoufox capability error missing")?;
+            assert_eq!(unsupported.0.requested_os, fp.os);
+            assert!(unsupported.0.effective_os.is_none());
+            continue;
+        }
+        let options = options?;
         let scripts = if chromium { vec![script] } else { Vec::new() };
         let policy = if chromium {
             hints::policy(fp)?

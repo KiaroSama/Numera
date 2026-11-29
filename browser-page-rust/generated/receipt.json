@@ -1,24 +1,24 @@
 {
   "artifact": "browser-page-rust/generated/runtime.js",
   "artifact_bytes": 481662,
-  "artifact_sha256": "1960ac3bb6bcdc8cc87843ae6315d1c2a6278304895251bf64781d4f10c57605",
+  "artifact_sha256": "509c7edf5bc9fb8740e4be9b0bf37ce455208c0424ca3b5f7d1d4db148d085b8",
   "authored_language": "Rust",
   "binaryen": "wasm2js version 133 (version_133)",
   "binaryen_archive": "https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz",
   "binaryen_archive_sha256": "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489",
   "bindgen_glue_sha256": "0090b56b9c48971945bdc1abeb9a8b4be9be1bf808c80968524daca4bca0c07b",
-  "binding_wasm_sha256": "9d22802caec265173cbf3390928528c7fa538f4006a0bb7891c597b58091e65a",
+  "binding_wasm_sha256": "d7a7a8fd99def2c71e50ceda39dd2e93a69e11cbb1301fed01857cd4b164de6a",
   "bridge": [
     "generated module imports/exports become a synchronous classic factory",
     "generated Uint8Array and DataView caches observe non-detaching ArrayBuffer growth"
   ],
   "compiler_javascript_bytes": 801474,
-  "compiler_javascript_sha256": "8a6e394a649d94c2022df80428986ed26ceb8ba512e8866b0162cfd0a15f2b10",
+  "compiler_javascript_sha256": "d1127e18e00469bb1583995789a011f572ee7d8fbaf28f9be2c89169c3b16264",
   "factory": "numera_browser_page() returns wasm-bindgen exports synchronously",
   "generated_languages": [
     "JavaScript"
   ],
-  "input_wasm_sha256": "6d09baa6527b733ff08d8cbed8d2da0cc8c541a60750b8665b5788e12d3c8501",
+  "input_wasm_sha256": "5d5aacba08eb997e3ee8fbae7a9022f3ba7caf67a1568e2a286ab290c07b7833",
   "minified": true,
   "path_remapping": [
     "repository=numera",
@@ -29,7 +29,7 @@
   ],
   "regeneration_host": "Linux x86_64; output uses portable relative source paths",
   "runtime_compilation": false,
-  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
   "schema": 1,
   "source_printer": {
     "ascii_only": false,
@@ -50,16 +50,16 @@
   },
   "source_sha256": {
     "browser-page-rust/Cargo.lock": "50bc78627011ea624817efcf8765b7979e9e5fbd2dc49cb5c44b5e55def113f0",
-    "browser-page-rust/Cargo.toml": "b8ccb4a1c05c3b593edbb83dff50483196a6e1a4c3bc1c2c3242d0aa870ed87b",
-    "browser-page-rust/src/artifact.rs": "be17dbcd3da4c701de59c0864943c0d619017172843c0438dd15160c76f38d02",
-    "browser-page-rust/src/bin/browser-page-build.rs": "cb631f39928e6568aa14e40f26de5b6e56baa90934fa76980777696e87e78982",
+    "browser-page-rust/Cargo.toml": "1c2712978958cd28f371635a82a8f69923dbb28fdc3eece5304bf0a6ce343c06",
+    "browser-page-rust/src/artifact.rs": "1e16dbfb2ba437f8e528f1ba8407ee1ab80b2d44100b6b4c54372b6f5f1227b3",
+    "browser-page-rust/src/bin/browser-page-build.rs": "ea0f5a4aad47d4cebcd7f8a88c0a2bf7e9c38694be3e8ce1a27061434ce834f4",
     "browser-page-rust/src/identity.rs": "13439ae3f2ccc78baf5eb782fe7151f91f0997b5866ab76fcc02230c8e4bc642",
     "browser-page-rust/src/lib.rs": "a224dd625e2f024128a806da3da7403362bfd51a18f569ecb180b5d59148c302",
     "browser-page-rust/src/printer.rs": "52a38fe2ad16eb1076797c14378366f1a16e67b257c630888426f19142107025",
     "browser-page-rust/src/probes.rs": "05e28abdc49f7f3902369207003d192e248fc4da1d6d8ee4980123623c9d311e",
     "browser-page-rust/src/source_paths.rs": "2f88fe1fbc432930970470bc8a1efe4ec5a7d64fef5e42cd0537364ff007c3cb",
     "browser-page-rust/src/webrtc_rules.rs": "170b820fd26e3fc5a9b0ef17777e64ac173bde92fb0f61cb18a231aa3bf4932a",
-    "rust-toolchain.toml": "bd2d8e381fd3a45ba36d2e969cec8ef30387b494d4a39bc6bce06dc6d6b3e433"
+    "rust-toolchain.toml": "85356a62649d46d2c55cacaade0b6af3900318e312c138e6e1c6e335a9bd4b06"
   },
   "target": "wasm32-unknown-unknown",
   "wasm2js_binary_sha256": "52597efec0ad2416f8b5c245864960e775b8ffc94c751cc0b016c4b4986d3bcb",
