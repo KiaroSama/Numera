@@ -43,9 +43,6 @@ impl ScheduleStore {
         )
         .into()
     }
-    pub(crate) fn is_corruption(error: &RepoError) -> bool {
-        matches!(error, RepoError::Io(error) if error.get_ref().is_some_and(|cause| cause.is::<ScheduleStoreError>()))
-    }
     pub fn new(root: PathBuf) -> Self {
         Self {
             path: root.join("schedules.json"),

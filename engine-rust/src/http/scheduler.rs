@@ -119,7 +119,8 @@ fn tick(state: &Profiles) -> Result<(), RepoError> {
             Ok(())
         })();
         if let Err(error) = result {
-            if ScheduleStore::is_corruption(&error) {
+            if matches!(&error, RepoError::Io(err) if err.kind() == std::io::ErrorKind::InvalidData && err.to_string().to_ascii_lowercase().contains("corrupt"))
+            {
                 return Err(error);
             }
             let Some(id) = id else { continue };
