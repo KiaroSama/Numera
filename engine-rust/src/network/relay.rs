@@ -2,9 +2,6 @@
 use super::{dns::SystemDns, relay_http, relay_protocol};
 #[path = "relay_tls.rs"]
 mod tls;
-#[cfg(test)]
-#[path = "relay_tls_tests.rs"]
-mod tls_tests;
 use crate::proxy::Proxy;
 use reqwest::Url;
 use std::{

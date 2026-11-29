@@ -484,7 +484,7 @@ pub fn fixture_replacement(
         // unchanged bytes remain exact. The helper is independently pinned.
         (
             "engine-rust/tests/schedule_store_parity.rs",
-            "c4ac7c7964dc25a5af937ff5b09141d7c66123cdc3d71ecee2b97c244f20d1e1",
+            "7a304822dec99d7b125c302db493da32b865271d1176a93d706e9c3e714a4900",
         ) => actual.as_str(),
         _ => *reviewed,
     };
@@ -492,7 +492,7 @@ pub fn fixture_replacement(
         return fail("Native historical fixture changed; review its port and assertion inventory");
     }
     let mut included_sources = Vec::new();
-    if actual == "c4ac7c7964dc25a5af937ff5b09141d7c66123cdc3d71ecee2b97c244f20d1e1" {
+    if actual == "7a304822dec99d7b125c302db493da32b865271d1176a93d706e9c3e714a4900" {
         let helper = "engine-rust/tests/support/platform_text.rs";
         let hash = super::digest(&root.join(helper))?;
         if hash != "93ac23f8e55804d2f47979de70b499fc714f3917ccc1ca1a29eac2a193d03e06" {

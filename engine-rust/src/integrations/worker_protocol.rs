@@ -80,7 +80,8 @@ const fn deadline() -> u64 {
 }
 
 impl ExtractRequest {
-    pub(crate) fn validate(&mut self) -> io::Result<reqwest::Url> {
+    #[doc(hidden)]
+    pub fn validate(&mut self) -> io::Result<reqwest::Url> {
         if let Some(selector) = self.selector.take() {
             if !self.selectors.is_empty() {
                 return Err(invalid("Use selector or selectors, not both"));
@@ -125,7 +126,8 @@ impl ExtractRequest {
     }
 }
 
-pub(crate) fn parse_origin(text: &str) -> io::Result<reqwest::Url> {
+#[doc(hidden)]
+pub fn parse_origin(text: &str) -> io::Result<reqwest::Url> {
     let origin =
         reqwest::Url::parse(text).map_err(|_| invalid("Use an explicit HTTP(S) origin"))?;
     if !matches!(origin.scheme(), "http" | "https")
@@ -145,31 +147,4 @@ pub(crate) fn parse_origin(text: &str) -> io::Result<reqwest::Url> {
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn explicit_origin_and_parser_bounds_are_required() -> Result<(), Box<dyn std::error::Error>> {
-        for origin in [
-            "file:///",
-            "https://user@example.com",
-            "https://example.com/private",
-        ] {
-            assert!(parse_origin(origin).is_err());
-        }
-        let mut request: ExtractRequest = serde_json::from_str(
-            r##"{"mode":"page_snapshot","origin":"http://127.0.0.1:80","profile_id":"test","selector":"#test"}"##,
-        )?;
-        assert_eq!(
-            request.validate()?.origin().ascii_serialization(),
-            "http://127.0.0.1"
-        );
-        assert_eq!(request.selectors, ["#test"]);
-        request.max_bytes = MAX_HTML + 1;
-        assert!(request.validate().is_err());
-        Ok(())
-    }
 }

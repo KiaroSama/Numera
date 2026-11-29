@@ -1,7 +1,12 @@
-use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use numera_core::{
+    network::relay::{ProxyTransport, Relay},
+    proxy::Proxy,
+};
 use rustls_pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use std::{io, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 const ROOT: &str = "MIIBXDCCAQOgAwIBAgIBATAKBggqhkjOPQQDAjArMSkwJwYDVQQDDCBOdW1lcmEgbG9vcGJhY2sgVExTIGZpeHR1cmUgcm9vdDAgFw0yMDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowKzEpMCcGA1UEAwwgTnVtZXJhIGxvb3BiYWNrIFRMUyBmaXh0dXJlIHJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATfx+pqSMS3Ega7d+JLGnAlhBGuPl8XyxJ6Fa2amz204Gr8/JQvZUF7bO7qz9tkFqy9GEgQPkrfdyOPuteSgSf2oxYwFDASBgNVHRMBAf8ECDAGAQH/AgEAMAoGCCqGSM49BAMCA0cAMEQCICvacPua7WBBWosEAIAcXA8teZAqJPeAUXDwpHxPG8iuAiBrSR7N1TrM/lbgeuoCldVaNX0lja3/sfKhcI8F0hjoFQ==";
 const LEAF: &str = "MIIBijCCAS+gAwIBAgIBAjAKBggqhkjOPQQDAjArMSkwJwYDVQQDDCBOdW1lcmEgbG9vcGJhY2sgVExTIGZpeHR1cmUgcm9vdDAgFw0yMDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowLDEqMCgGA1UEAwwhTnVtZXJhIGxvb3BiYWNrIFRMUyBmaXh0dXJlIHByb3h5MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEt9aEI8H486PTvqiimw8HO/MBVs6kJTnsn8AT90DEE7B+iBfbAFt0ckJBHnLQTpTIPZB9foiIgQU/HwiOaIAu/qNBMD8wDAYDVR0TAQH/BAIwADAaBgNVHREEEzARhwR/AAABgglsb2NhbGhvc3QwEwYDVR0lBAwwCgYIKwYBBQUHAwEwCgYIKoZIzj0EAwIDSQAwRgIhAI2UQHkWgI7OzsSh6rr88oegVl/N8YRQYWoSSErqZFocAiEAp/NoD1kI8priYU7IHhmBpmM91kXutqZODs+6k3g3Jvs=";

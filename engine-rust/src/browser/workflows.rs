@@ -30,6 +30,10 @@ const BUDGET: Duration = Duration::from_secs(50);
 
 pub(crate) mod product;
 
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use product::{ProductStore, ProductWorkflowDefinition};
+
 fn qa_mode() -> String {
     "qa".to_owned()
 }
@@ -139,7 +143,8 @@ impl WorkflowOutcome {
         }
     }
 
-    pub(crate) fn aggregate(outcomes: impl IntoIterator<Item = Self>) -> Self {
+    #[doc(hidden)]
+    pub fn aggregate(outcomes: impl IntoIterator<Item = Self>) -> Self {
         let mut succeeded = false;
         let mut failed = false;
         let mut cancelled = false;
@@ -163,7 +168,8 @@ impl WorkflowOutcome {
         }
     }
 
-    pub(crate) fn io(error: &io::Error) -> Self {
+    #[doc(hidden)]
+    pub fn io(error: &io::Error) -> Self {
         match error.kind() {
             io::ErrorKind::Interrupted => Self::Cancelled,
             io::ErrorKind::TimedOut
@@ -517,31 +523,6 @@ pub(crate) fn profile_ip_check(repo: &ProfileRepo, id: &str, now: f64) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn aggregate_outcome_and_exit_codes_follow_observed_results() {
-        use WorkflowOutcome::*;
-        for (outcomes, expected, exit) in [
-            (vec![Succeeded, Succeeded], Succeeded, 0),
-            (vec![Failed, Failed], Failed, 1),
-            (vec![Succeeded, Failed], Partial, 3),
-            (vec![Succeeded, OutcomeUnknown], OutcomeUnknown, 4),
-            (vec![Succeeded, Cancelled], Cancelled, 130),
-            (vec![Cancelled, OutcomeUnknown], OutcomeUnknown, 4),
-        ] {
-            let actual = WorkflowOutcome::aggregate(outcomes);
-            assert_eq!(actual, expected);
-            assert_eq!(actual.exit_code(), exit);
-        }
-        assert_eq!(
-            WorkflowOutcome::io(&io::Error::from(io::ErrorKind::TimedOut)),
-            OutcomeUnknown
-        );
-        assert_eq!(
-            WorkflowOutcome::io(&io::Error::from(io::ErrorKind::UnexpectedEof)),
-            OutcomeUnknown
-        );
-    }
-
     #[test]
     fn workflow_storage_round_trips_and_rejects_nonportable_ids() -> io::Result<()> {
         let mut scratch = crate::storage::archive_paths::Staging::new(

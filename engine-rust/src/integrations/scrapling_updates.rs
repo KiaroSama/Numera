@@ -561,67 +561,64 @@ fn fetch(url: &str, limit: usize) -> io::Result<Vec<u8>> {
     })
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod testing {
     use super::*;
-    #[test]
-    fn offline_metadata_leaves_active_generation_and_preferences_unchanged() -> io::Result<()> {
-        let mut state = ScraplingManifest {
-            active_version: Some(VERSION.into()),
-            active_generation: Some("active".into()),
-            ..ScraplingManifest::default()
-        };
-        assert!(
-            process_metadata(
-                &mut state,
-                Err(io::Error::from(io::ErrorKind::NotConnected))
-            )?
-            .is_none()
-        );
-        assert_eq!(state.progress, "unavailable");
-        assert_eq!(state.active_generation.as_deref(), Some("active"));
-        assert_eq!(state.latest_upstream_version, None);
-        assert!(!state.auto_update);
-        Ok(())
+
+    pub const VERSION: &str = super::VERSION;
+    pub const WHEEL: &str = super::WHEEL;
+    pub const SHA256: &str = super::SHA256;
+
+    pub struct PinnedRuntime(super::Runtime);
+
+    impl PinnedRuntime {
+        pub fn python(&self) -> &Path {
+            &self.0.python
+        }
     }
 
-    #[test]
-    fn rollback_keeps_job_runtime_pinned_and_persists_blocked_candidate() -> io::Result<()> {
-        let mut temporary = Staging::new(&std::env::temp_dir(), "scrapling-rollback-test-")?;
-        let root = temporary.path()?;
-        fs::create_dir_all(directory(root))?;
-        let state = ScraplingManifest {
-            active_generation: Some("candidate".into()),
-            previous_generation: Some("previous".into()),
-            installed_version: Some(VERSION.into()),
-            active_version: Some(VERSION.into()),
-            known_good_version: Some(VERSION.into()),
-            runtimes: ["candidate", "previous"]
-                .map(|generation| RuntimeEntry {
-                    version: VERSION.into(),
-                    generation: generation.into(),
-                })
-                .into(),
-            ..ScraplingManifest::default()
-        };
-        save(root, &state)?;
-        let pinned = runtime(root, &state, "candidate")?;
-        rollback(root, &pinned)?;
-        let state = read(root)?;
-        assert_eq!(state.active_generation.as_deref(), Some("previous"));
-        assert_ne!(runtime(root, &state, "previous")?.python, pinned.python);
-        assert_eq!(state.blocked_candidates, [VERSION]);
-        temporary.cleanup()
+    pub fn directory(root: &Path) -> PathBuf {
+        super::directory(root)
     }
 
-    #[test]
-    fn candidate_rejects_unapproved_version_and_hash() {
-        let metadata = json!({"info":{"version":VERSION,"name":"scrapling"},"urls":[{"filename":WHEEL,"yanked":false,"url":format!("https://files.pythonhosted.org/packages/{WHEEL}"),"digests":{"sha256":SHA256}}]});
-        assert!(candidate(&metadata).is_ok());
-        let mut bad = metadata;
-        bad["urls"][0]["digests"]["sha256"] = "wrong".into();
-        assert!(candidate(&bad).is_err());
-        bad["info"]["version"] = "9.0".into();
-        assert!(candidate(&bad).is_err());
+    pub fn set_generations(state: &mut ScraplingManifest, active: &str, previous: Option<&str>) {
+        state.active_generation = Some(active.into());
+        state.previous_generation = previous.map(str::to_owned);
+    }
+
+    pub fn active_generation(state: &ScraplingManifest) -> Option<&str> {
+        state.active_generation.as_deref()
+    }
+
+    pub fn read(root: &Path) -> io::Result<ScraplingManifest> {
+        super::read(root)
+    }
+
+    pub fn save(root: &Path, state: &ScraplingManifest) -> io::Result<()> {
+        super::save(root, state)
+    }
+
+    pub fn runtime(
+        root: &Path,
+        state: &ScraplingManifest,
+        generation: &str,
+    ) -> io::Result<PinnedRuntime> {
+        super::runtime(root, state, generation).map(PinnedRuntime)
+    }
+
+    pub fn rollback(root: &Path, pinned: &PinnedRuntime) -> io::Result<()> {
+        super::rollback(root, &pinned.0)
+    }
+
+    pub fn process_metadata(
+        state: &mut ScraplingManifest,
+        response: io::Result<Vec<u8>>,
+    ) -> io::Result<Option<reqwest::Url>> {
+        super::process_metadata(state, response)
+    }
+
+    pub fn candidate(body: &Value) -> Result<reqwest::Url, &'static str> {
+        super::candidate(body)
     }
 }

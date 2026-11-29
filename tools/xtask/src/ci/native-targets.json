@@ -61,10 +61,12 @@
   "folder_routes_parity",
   "generation_parity",
   "http_fields_parity",
+  "https_proxy_tls",
   "identity_parity",
   "init_script_parity",
   "integer_seed_parity",
   "job_credentials",
+  "job_diagnostics_redaction",
   "job_parity",
   "job_receipt_prune",
   "journal_parity",
@@ -77,6 +79,7 @@
   "native_entry",
   "native_environment",
   "native_input",
+  "numera_core_v2_boundary",
   "ownership_cancellable_start",
   "ownership_identity_parity",
   "ownership_receipt_parity",
@@ -131,5 +134,6 @@
   "vault_enable_parity",
   "vault_files_parity",
   "vault_parity",
-  "vault_rotate_parity"
+  "vault_rotate_parity",
+  "workflows_and_scrapling"
 ]

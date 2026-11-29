@@ -12,6 +12,24 @@ use crate::{
     storage::{atomic::write_json, locks::DataLock, paths::safe_id},
 };
 pub(crate) use diagnostics::Redactor;
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod diagnostics_testing {
+    use super::{Redactor, diagnostics};
+    use std::io::{self, Read};
+
+    pub fn redact(line: &str, known_password: Option<&str>) -> String {
+        Redactor::new(&[], known_password, None).line(line)
+    }
+
+    pub fn filter_stream(
+        input: impl Read,
+        emit: impl FnMut(&str) -> io::Result<()>,
+    ) -> io::Result<()> {
+        diagnostics::filter_stream(input, &Redactor::new(&[], None, None), emit)
+    }
+}
 use serde_json::{Value, json};
 use std::{
     fs::{self, OpenOptions},

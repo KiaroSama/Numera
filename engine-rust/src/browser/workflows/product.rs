@@ -82,7 +82,7 @@ pub struct ProductStepResult {
     pub truncated: bool,
 }
 
-pub(crate) struct ProductStore<'a>(pub &'a Path);
+pub struct ProductStore<'a>(pub &'a Path);
 impl ProductStore<'_> {
     fn path(&self, directory: &str, id: &str) -> io::Result<PathBuf> {
         Ok(self
@@ -100,7 +100,7 @@ impl ProductStore<'_> {
         DataLock::for_file(&self.0.join("workflows-definition-store"))
     }
 
-    pub(crate) fn save(&self, definition: &ProductWorkflowDefinition) -> io::Result<()> {
+    pub fn save(&self, definition: &ProductWorkflowDefinition) -> io::Result<()> {
         let lock = self.definitions_lock()?;
         let _guard = lock.acquire(Duration::from_secs(2))?;
         if self
@@ -126,7 +126,7 @@ impl ProductStore<'_> {
         write(&self.definition_path(&definition.id)?, definition)
     }
 
-    pub(crate) fn load(&self, id: &str) -> io::Result<ProductWorkflowDefinition> {
+    pub fn load(&self, id: &str) -> io::Result<ProductWorkflowDefinition> {
         let definition: ProductWorkflowDefinition = read(&self.definition_path(id)?)?;
         if definition.id != id {
             return Err(invalid("Workflow ID does not match its file"));
@@ -142,7 +142,7 @@ impl ProductStore<'_> {
             .collect()
     }
 
-    pub(crate) fn begin(
+    pub fn begin(
         &self,
         definition: &ProductWorkflowDefinition,
         now: f64,
@@ -165,7 +165,7 @@ impl ProductStore<'_> {
         Ok(run)
     }
 
-    pub(crate) fn runs(&self) -> io::Result<Vec<ProductWorkflowRun>> {
+    pub fn runs(&self) -> io::Result<Vec<ProductWorkflowRun>> {
         let mut runs: Vec<_> = list(&self.0.join("product-workflow-runs"))?
             .into_iter()
             .map(|id| self.load_run(&id))
@@ -197,7 +197,7 @@ impl ProductStore<'_> {
         Ok(run)
     }
 
-    pub(crate) fn cancel(&self, id: &str) -> io::Result<ProductWorkflowRun> {
+    pub fn cancel(&self, id: &str) -> io::Result<ProductWorkflowRun> {
         let path = self.run_path(id)?;
         let lock = DataLock::for_file(&path)?;
         let _guard = lock.acquire(Duration::from_secs(2))?;
@@ -356,7 +356,7 @@ impl ProductWorkflowDefinition {
         Ok(())
     }
 
-    pub(crate) fn profiles(&self, selection: &[String]) -> io::Result<Vec<String>> {
+    pub fn profiles(&self, selection: &[String]) -> io::Result<Vec<String>> {
         if selection.is_empty() {
             return Ok(self.profile_ids.clone());
         }
@@ -415,27 +415,4 @@ fn list(path: &Path) -> io::Result<Vec<String>> {
     }
     ids.sort_unstable();
     Ok(ids)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn definition_and_cancellation_survive_store_reload() -> io::Result<()> {
-        let mut temp = crate::storage::archive_paths::Staging::new(
-            &std::env::temp_dir(),
-            "product-workflow-test-",
-        )?;
-        let definition: ProductWorkflowDefinition = serde_json::from_value(
-            json!({"id":"extract","name":"Extract","schema_version":1,"revision":1,"mode":"extract","profile_ids":["one"],"origins":["https://example.org"],"steps":[{"origin":"https://example.org","selector":"p::text"}]}),
-        )?;
-        ProductStore(temp.path()?).save(&definition)?;
-        let reloaded = ProductStore(temp.path()?);
-        assert_eq!(reloaded.load("extract")?.revision, 1);
-        assert!(definition.profiles(&["two".into()]).is_err());
-        let run = reloaded.begin(&definition, crate::native_entry::now()?)?;
-        assert!(reloaded.cancel(&run.run_id)?.cancelled);
-        assert!(ProductStore(temp.path()?).runs()?[0].cancelled);
-        temp.cleanup()
-    }
 }

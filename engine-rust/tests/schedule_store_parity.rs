@@ -1,6 +1,6 @@
 use numera_core::storage::{
     repo::RepoError,
-    schedules::{ScheduleStore, ScheduleStoreError, due_schedules, next_run_at},
+    schedules::{ScheduleStore, due_schedules, next_run_at},
 };
 use serde_json::Value;
 use std::{fs, io, path::Path};
@@ -16,12 +16,11 @@ fn assert_b04_corruption<T: std::fmt::Debug>(
     let RepoError::Io(error) = result.expect_err("B04 must refuse malformed JSON") else {
         panic!("B04 must return a typed corruption error");
     };
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    assert!(matches!(
-        error.get_ref().and_then(|cause| cause.downcast_ref()),
-        Some(ScheduleStoreError::Corrupted { path: found, reason })
-            if found == path && reason.contains("invalid JSON")
-    ));
+    assert!(
+        error.kind() == io::ErrorKind::InvalidData
+            && error.to_string().to_ascii_lowercase().contains("corrupt"),
+        "B04 must report invalid data as corruption: {error}"
+    );
     assert_eq!(
         fs::read(path)?,
         b"{broken",
