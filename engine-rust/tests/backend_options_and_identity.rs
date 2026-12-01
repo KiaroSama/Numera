@@ -445,21 +445,29 @@ fn http_bulk_update_refuses_camoufox_android_without_updating_any_profile() -> T
 }
 
 #[test]
-fn http_mcp_create_reports_backend_refusal_without_saving() -> TestResult {
+fn stdio_mcp_create_reports_backend_refusal_without_saving() -> TestResult {
     let root = fresh();
-    let api = Http::new(root.path());
-    let response = api.request(
-        "POST",
-        "/api/mcp",
-        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-            "name":"create","arguments":{"name":"Mobile","engine":"camoufox","os":"android"}
-        }}),
-    );
-    assert_eq!(response["result"]["isError"], true, "{response}");
-    assert_eq!(response["result"]["_meta"]["exitCode"], 1);
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+        "name":"create","arguments":{"name":"Mobile","engine":"camoufox","os":"android"}
+    }});
+    let mut input = std::io::Cursor::new(numera_core::mcp::encode(&request)?);
+    let mut output = Vec::new();
+    numera_core::mcp_command::serve(
+        Path::new(env!("CARGO_BIN_EXE_numera-engine")),
+        Some(root.path()),
+        None,
+        &mut input,
+        &mut output,
+    )?;
+    let response: Value = serde_json::from_slice(&output)?;
+    let result = &response["result"];
+    assert_eq!(result["_meta"]["exitCode"], 1, "{response}");
+    let text = result["content"][0]["text"]
+        .as_str()
+        .ok_or("MCP text missing")?;
     assert_eq!(
-        response["result"]["structuredContent"]["error"],
-        CAMOUFOX_DESKTOP_ONLY
+        serde_json::from_str::<Value>(text)?,
+        json!({"ok":false,"error":CAMOUFOX_DESKTOP_ONLY})
     );
     assert!(
         ProfileRepo::new(root.path().into(), None)
