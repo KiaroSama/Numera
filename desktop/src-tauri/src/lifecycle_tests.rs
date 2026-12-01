@@ -68,6 +68,56 @@ mod tests {
         assert!(!request.to_ascii_lowercase().contains("token"));
     }
 
+    #[test]
+    fn dropping_engine_kills_and_reaps_its_child() {
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("findstr.exe");
+            command.args(["/L", "probe"]);
+            command
+        };
+        #[cfg(not(windows))]
+        let mut command = Command::new("cat");
+        no_console(&mut command);
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("could not start the stand-in child");
+        #[cfg(target_os = "linux")]
+        let pid = child.id();
+        let mut input = child.stdin.take().unwrap();
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the child already exited"
+        );
+
+        // Keep stdin open so waiting alone cannot make the child exit.
+        let (done, completed) = std::sync::mpsc::channel();
+        let shutdown = std::thread::spawn(move || {
+            drop(Engine(Mutex::new(Some(child))));
+            let _ = done.send(());
+        });
+        let finished = completed.recv_timeout(Duration::from_secs(5));
+        let pipe = input.write_all(b"probe\n");
+        drop(input);
+        shutdown.join().unwrap();
+        finished.expect("Engine drop did not kill its child before stdin closed");
+        assert_eq!(
+            pipe.expect_err("the child still accepts input after Engine drop")
+                .kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+        #[cfg(target_os = "linux")]
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}"))
+                .try_exists()
+                .unwrap(),
+            "the child was not reaped after Engine drop"
+        );
+    }
+
     /// The whole point of the job object: the child must die when the last
     /// handle to the job closes, which is what happens if the shell is killed.
     #[cfg(windows)]

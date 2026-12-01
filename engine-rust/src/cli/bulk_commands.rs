@@ -91,6 +91,14 @@ impl Profiles<'_> {
             || crate::storage::archive_paths::random_hex(6),
             time,
         )?;
+        for profile in &profiles {
+            if profile.engine == "camoufox"
+                && let Err(error) =
+                    crate::browser::provider::validate_backend(profile, &profile.engine)
+            {
+                return Ok(Outcome::failed(error.to_string()));
+            }
+        }
         let changes = explicit
             .map(|v| Map::from_iter([("default_engine".into(), v.into())]))
             .unwrap_or_default();
@@ -242,6 +250,10 @@ impl Profiles<'_> {
             |profile| {
                 let fields =
                     bulk::apply(profile, &patch, if regen { Some(entropy()?) } else { None })?;
+                if profile.engine == "camoufox" {
+                    crate::browser::provider::validate_backend(profile, &profile.engine)
+                        .map_err(|error| RepoError::Message(error.to_string()))?;
+                }
                 if fields.is_empty() {
                     return Ok(false);
                 }

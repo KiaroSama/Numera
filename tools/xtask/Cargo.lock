@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "numera-core"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "aes 0.9.4",
  "axum",
@@ -1503,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "numera-xtask"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "base64 0.23.1",
  "dunce",

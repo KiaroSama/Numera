@@ -543,7 +543,7 @@ fn bulk_selection_callers(
     [
         (
             "engine-rust/src/cli/bulk_commands.rs",
-            "637dec32286110ff8602b831da46ac9765276bbf989f21b9e1c4e4a01e550026",
+            "4410459e3732fc1736139ec81ea0e1f5bc4e0881e7d588058e3c3f84ef4b16e8",
             r#"start: whole(args, "start", 1)?,"#,
             r#"start: i64::try_from(whole(args, "start", 1)?).map_err(|_| {
                     RepoError::Message("start is outside the native supported range".into())

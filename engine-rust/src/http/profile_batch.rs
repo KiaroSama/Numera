@@ -5,6 +5,7 @@ use super::{
     request_body::ObjectBody,
 };
 use crate::{
+    browser::{profile_inspection::backend_report, provider::UnsupportedBackend},
     conversion::{secret_intent, truth},
     devices,
     storage::{archive_paths::random_hex, config::ConfigStore, repo::RepoError},
@@ -42,6 +43,15 @@ fn clock() -> Result<f64, RepoError> {
         .map_err(io::Error::other)?
         .as_secs_f64())
 }
+fn check_backend(record: &Value, time: f64) -> Result<(), RepoError> {
+    if let Some(report) = backend_report(record, time)?
+        && !report.compatible
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, UnsupportedBackend(report)).into());
+    }
+    Ok(())
+}
+
 fn create(state: &Profiles, body: Map<String, Value>) -> Result<Value, Failure> {
     let incoming = body
         .get("profiles")
@@ -93,6 +103,7 @@ fn create(state: &Profiles, body: Map<String, Value>) -> Result<Value, Failure> 
             time,
         )
         .map_err(RepoError::UnconvertibleProfile)?;
+        check_backend(record, time)?;
         profile_write::extensions(record, &config)?;
     }
     let changes = last
@@ -209,9 +220,10 @@ fn update(state: &Profiles, body: Map<String, Value>) -> Result<Value, Failure> 
                 }
             }
             profile_write::check(&record, true)?;
-            profile_fields::complete(record, id, None, time)
-                .map(Some)
-                .map_err(RepoError::UnconvertibleProfile)
+            let complete = profile_fields::complete(record, id, None, time)
+                .map_err(RepoError::UnconvertibleProfile)?;
+            check_backend(&complete, time)?;
+            Ok(Some(complete))
         },
         changes,
         Some(intent),
@@ -228,7 +240,16 @@ fn response(result: Result<Value, Failure>) -> Response {
     match result {
         Ok(value) => Json(value).into_response(),
         Err(Failure::Bad(message)) => profile_errors::detail(StatusCode::BAD_REQUEST, message),
-        Err(Failure::Store(error)) => profile_errors::storage(error),
+        Err(Failure::Store(error)) => {
+            if let RepoError::Io(ref error) = error
+                && let Some(unsupported) = error
+                    .get_ref()
+                    .and_then(|inner| inner.downcast_ref::<UnsupportedBackend>())
+            {
+                return profile_fields::incompatible_backend(&unsupported.0);
+            }
+            profile_errors::storage(error)
+        }
     }
 }
 pub(super) async fn batch(

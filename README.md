@@ -23,7 +23,7 @@
 
 </div>
 
-Numera Browser is a local browser profile manager. Version 0.38.0 has a Rust engine, CLI,
+Numera Browser is a local browser profile manager. Version 0.38.1 has a Rust engine, CLI,
 Axum HTTP API, MCP server and Rust/WASM dashboard in a Tauri desktop window. It runs
 compatible Chromium or Firefox builds through the selected browser driver.
 
@@ -61,17 +61,17 @@ On Windows, the signed MSI is the primary installer. For example, in PowerShell 
 run this after verifying the matching download:
 
 ```powershell
-$msi = Get-Item -LiteralPath '.\numera-browser-0.38.0-windows-x64.msi'
+$msi = Get-Item -LiteralPath '.\numera-browser-0.38.1-windows-x64.msi'
 msiexec.exe /i $msi.FullName
 ```
 
 On Linux, use the package manager for the DEB, or make the AppImage executable:
 
 ```bash
-sudo apt install ./numera-browser-0.38.0-linux-x64.deb
+sudo apt install ./numera-browser-0.38.1-linux-x64.deb
 # Or, for AppImage:
-chmod +x ./numera-browser-0.38.0-linux-x64.AppImage
-./numera-browser-0.38.0-linux-x64.AppImage
+chmod +x ./numera-browser-0.38.1-linux-x64.AppImage
+./numera-browser-0.38.1-linux-x64.AppImage
 ```
 
 For a portable ZIP, extract the whole `Numera Browser` directory and leave the

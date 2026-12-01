@@ -89,14 +89,16 @@ impl Profiles<'_> {
         let outcome = self.create_started(args, time, |engine| {
             super::profile_output::engine_notice(output, engine).map_err(RepoError::from)
         })?;
-        if outcome.payload["ok"] == false {
-            output.say(
-                &format!(
+        if let Some(error) = outcome.payload["error"].as_str() {
+            let message = if error.starts_with("a profile called ") {
+                format!(
                     "A profile named '{}' already exists.",
                     value_text(&args["name"])
-                ),
-                Some(super::output::Tone::Red),
-            )?;
+                )
+            } else {
+                error.into()
+            };
+            output.say(&message, Some(super::output::Tone::Red))?;
         } else {
             super::profile_output::created(output, &outcome.payload)?;
         }
@@ -150,6 +152,12 @@ impl Profiles<'_> {
             "extensions":extensions,"created_at":time,"updated_at":time})).map_err(std::io::Error::other)?;
         // This proxy is a fresh user choice, not a decoded storage view.
         profile.proxy = proxy;
+        if profile.engine == "camoufox"
+            && let Err(error) =
+                crate::browser::provider::validate_backend(&profile, &profile.engine)
+        {
+            return Ok(Outcome::failed(error.to_string()));
+        }
         let changes = explicit
             .map(|engine| Map::from_iter([("default_engine".into(), engine.into())]))
             .unwrap_or_default();
@@ -189,6 +197,10 @@ impl Profiles<'_> {
                 if let Some(proxy) = args.get("proxy").and_then(Value::as_str) {
                     profile.proxy =
                         parse_proxy(Some(proxy), args.get("country").and_then(Value::as_str))?;
+                }
+                if profile.engine == "camoufox" {
+                    crate::browser::provider::validate_backend(profile, &profile.engine)
+                        .map_err(|error| RepoError::Message(error.to_string()))?;
                 }
                 Ok(true)
             },

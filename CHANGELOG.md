@@ -4,6 +4,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-01
+
+- Reject unsupported Camoufox profile writes from the CLI, MCP and HTTP batch endpoints before saving any profiles.
+
 ## [0.38.0] - 2026-11-28
 
 - Pin Rust 1.100.1 for local builds and CI.

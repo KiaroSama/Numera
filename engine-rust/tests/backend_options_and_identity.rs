@@ -17,6 +17,9 @@ use axum::{
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use tower::ServiceExt;
+
+const HTTP_TOKEN: &str = "synthetic-browser-capability-test-token";
+
 struct Http {
     runtime: tokio::runtime::Runtime,
     app: Router,
@@ -38,7 +41,7 @@ impl Http {
         let app = runtime
             .block_on(numera_core::http::application::router_with_dashboard(
                 root.into(),
-                "",
+                HTTP_TOKEN,
                 "",
                 None,
                 "source-browser-host",
@@ -71,6 +74,7 @@ impl Http {
                 .method(method)
                 .uri(path)
                 .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {HTTP_TOKEN}"))
                 .body(Body::from(if body.is_null() {
                     Vec::new()
                 } else {
@@ -223,6 +227,245 @@ fn camoufox_reports_legacy_mobile_without_remapping_it() -> std::io::Result<()> 
         assert_eq!(options["os"], os);
         assert!(options.get("chromium_sandbox").is_none());
     }
+    Ok(())
+}
+
+const CAMOUFOX_DESKTOP_ONLY: &str = "Camoufox requires a Windows, macOS, or Linux desktop profile";
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn cli(root: &Path, args: &[&str]) -> TestResult<numera_core::ownership::capture::Output> {
+    use numera_core::ownership::capture::{self, Limits};
+    use std::{process::Command, time::Duration};
+
+    capture::run(
+        Command::new(env!("CARGO_BIN_EXE_numera-engine"))
+            .arg("--data-dir")
+            .arg(root)
+            .env_remove("NUMERA_PASSWORD")
+            .env_remove("NUMERA_NATIVE_SUPERVISE")
+            .env_remove("NUMERA_NATIVE_JOB_GATE")
+            .env("NUMERA_LOG_DIR", root.join("logs"))
+            .args(args),
+        Limits {
+            wall: Duration::from_secs(30),
+            idle: Duration::from_secs(30),
+            bytes: 1024 * 1024,
+            cleanup: Duration::from_secs(5),
+        },
+    )
+    .map_err(Into::into)
+}
+
+fn assert_cli_refusal(root: &Path, args: &[&str]) -> TestResult {
+    let output = cli(root, args)?;
+    assert_eq!(
+        output.exit,
+        1,
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout)?,
+        json!({"ok":false,"error":CAMOUFOX_DESKTOP_ONLY})
+    );
+    Ok(())
+}
+
+fn store_profile(root: &Path, id: &str, os: &str, engine: &str) -> TestResult {
+    let record = json!({"id":id,"name":id,"os":os,"engine":engine,"seed":42});
+    let profile = conversion::to_engine(&record, 1000.0).map_err(std::io::Error::other)?;
+    ProfileRepo::new(root.into(), None).save(profile, 1000.0)?;
+    Ok(())
+}
+
+fn stored_views(root: &Path, id: &str) -> std::io::Result<[Vec<u8>; 2]> {
+    let read = |dir: &str| std::fs::read(root.join(dir).join(format!("{id}.json")));
+    Ok([read("profiles")?, read("dashboard")?])
+}
+
+#[test]
+fn cli_create_refuses_camoufox_android_without_saving() -> TestResult {
+    let root = fresh();
+    assert_cli_refusal(
+        root.path(),
+        &[
+            "create", "New", "--engine", "camoufox", "--os", "android", "--json",
+        ],
+    )?;
+    assert!(
+        ProfileRepo::new(root.path().into(), None)
+            .list(1000.0)?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn cli_edit_refuses_changes_to_legacy_camoufox_android() -> TestResult {
+    let root = fresh();
+    store_profile(root.path(), "legacy", "Android", "camoufox")?;
+    let before = stored_views(root.path(), "legacy")?;
+    assert_cli_refusal(root.path(), &["edit", "legacy", "--notes", "New", "--json"])?;
+    assert_eq!(stored_views(root.path(), "legacy")?, before);
+    Ok(())
+}
+
+#[test]
+fn cli_edit_does_not_accept_engine_switches() -> TestResult {
+    let root = fresh();
+    store_profile(root.path(), "mobile", "Android", "playwright")?;
+    let before = stored_views(root.path(), "mobile")?;
+    let output = cli(
+        root.path(),
+        &["edit", "mobile", "--engine", "camoufox", "--json"],
+    )?;
+    assert_ne!(output.exit, 0);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--engine"));
+    assert_eq!(stored_views(root.path(), "mobile")?, before);
+    Ok(())
+}
+
+#[test]
+fn cli_bulk_create_refuses_camoufox_android_without_saving() -> TestResult {
+    let root = fresh();
+    assert_cli_refusal(
+        root.path(),
+        &[
+            "bulk-create",
+            "--count",
+            "2",
+            "--engine",
+            "camoufox",
+            "--os",
+            "windows",
+            "--os",
+            "android",
+            "--json",
+        ],
+    )?;
+    let human = cli(
+        root.path(),
+        &[
+            "bulk-create",
+            "--count",
+            "1",
+            "--engine",
+            "camoufox",
+            "--os",
+            "android",
+        ],
+    )?;
+    assert_eq!(human.exit, 1);
+    assert_eq!(
+        String::from_utf8_lossy(&human.stdout).trim(),
+        CAMOUFOX_DESKTOP_ONLY
+    );
+    assert!(
+        ProfileRepo::new(root.path().into(), None)
+            .list(1000.0)?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn cli_apply_refuses_camoufox_android_without_updating_any_profile() -> TestResult {
+    let root = fresh();
+    store_profile(root.path(), "a-desktop", "Windows", "playwright")?;
+    store_profile(root.path(), "b-mobile", "Android", "playwright")?;
+    let desktop = stored_views(root.path(), "a-desktop")?;
+    let mobile = stored_views(root.path(), "b-mobile")?;
+    assert_cli_refusal(
+        root.path(),
+        &[
+            "apply",
+            "a-desktop",
+            "b-mobile",
+            "--engine",
+            "camoufox",
+            "--yes",
+            "--json",
+        ],
+    )?;
+    assert_eq!(stored_views(root.path(), "a-desktop")?, desktop);
+    assert_eq!(stored_views(root.path(), "b-mobile")?, mobile);
+    Ok(())
+}
+
+fn assert_http_refusal(status: axum::http::StatusCode, response: &Value) {
+    assert_eq!(
+        status,
+        axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+        "{response}"
+    );
+    assert_eq!(response["detail"], CAMOUFOX_DESKTOP_ONLY);
+    assert_eq!(response["capability_report"]["requested_os"], "android");
+    assert_eq!(response["capability_report"]["compatible"], false);
+    assert!(response["capability_report"]["effective_os"].is_null());
+}
+
+#[test]
+fn http_batch_create_refuses_camoufox_android_without_saving_any_profile() -> TestResult {
+    let root = fresh();
+    let api = Http::new(root.path());
+    let (status, response) = api.request_status(
+        "POST",
+        "/api/profiles/batch",
+        json!({"profiles":[
+            {"name":"Desktop","engine":"camoufox","os":"Windows"},
+            {"name":"Mobile","engine":"camoufox","os":"Android"}
+        ]}),
+    );
+    assert_http_refusal(status, &response);
+    assert!(
+        ProfileRepo::new(root.path().into(), None)
+            .list(1000.0)?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn http_bulk_update_refuses_camoufox_android_without_updating_any_profile() -> TestResult {
+    let root = fresh();
+    store_profile(root.path(), "a-desktop", "Windows", "playwright")?;
+    store_profile(root.path(), "b-mobile", "Android", "playwright")?;
+    let desktop = stored_views(root.path(), "a-desktop")?;
+    let mobile = stored_views(root.path(), "b-mobile")?;
+    let (status, response) = Http::new(root.path()).request_status(
+        "POST",
+        "/api/profiles/bulk",
+        json!({"ids":["a-desktop","b-mobile"],"patch":{"engine":"camoufox"}}),
+    );
+    assert_http_refusal(status, &response);
+    assert_eq!(stored_views(root.path(), "a-desktop")?, desktop);
+    assert_eq!(stored_views(root.path(), "b-mobile")?, mobile);
+    Ok(())
+}
+
+#[test]
+fn http_mcp_create_reports_backend_refusal_without_saving() -> TestResult {
+    let root = fresh();
+    let api = Http::new(root.path());
+    let response = api.request(
+        "POST",
+        "/api/mcp",
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+            "name":"create","arguments":{"name":"Mobile","engine":"camoufox","os":"android"}
+        }}),
+    );
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert_eq!(response["result"]["_meta"]["exitCode"], 1);
+    assert_eq!(
+        response["result"]["structuredContent"]["error"],
+        CAMOUFOX_DESKTOP_ONLY
+    );
+    assert!(
+        ProfileRepo::new(root.path().into(), None)
+            .list(1000.0)?
+            .is_empty()
+    );
     Ok(())
 }
 

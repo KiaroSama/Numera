@@ -14,6 +14,18 @@ const NATIVE_ENGINE: &str = "numera-engine.exe";
 #[cfg(not(windows))]
 const NATIVE_ENGINE: &str = "numera-engine";
 pub(crate) struct Engine(pub Mutex<Option<Child>>);
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Ok(mut owner) = self.0.lock() {
+            if let Some(mut child) = owner.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
 pub(crate) struct Reader(pub Mutex<Option<std::thread::JoinHandle<()>>>);
 pub(crate) type Log = Arc<Mutex<VecDeque<String>>>;
 

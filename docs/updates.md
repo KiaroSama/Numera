@@ -4,7 +4,7 @@
 
 The updater handles complete, signed portable release generations. A generation contains the shell, Rust manager, browser worker, dashboard and notices. Available browser resources vary by platform. Source checkouts, containers, installer-based deployments and CLI-only archives update through their own installation routes.
 
-`numera-engine update config` reads or changes local update preferences. In 0.38.0,
+`numera-engine update config` reads or changes local update preferences. In 0.38.1,
 CLI and HTTP checks use the same authenticated loopback desktop bridge. Without
 that bridge, a check reports `unavailable` and `checked: false`; remote versions
 are unknown. A signed check distinguishes `available`, `current` and
@@ -98,7 +98,7 @@ Bash:
 
 ```bash
 set -euo pipefail
-asset=numera-browser-0.38.0-linux-x64-portable.zip
+asset=numera-browser-0.38.1-linux-x64-portable.zip
 openssl x509 -in code-signing-cert.pem -pubkey -noout -out trusted-publisher-key.pem
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature SHA256SUMS.sig SHA256SUMS
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature "$asset.sig" "$asset"
@@ -108,7 +108,7 @@ awk -v asset="$asset" '$2 == asset { print }' SHA256SUMS | sha256sum --check --s
 PowerShell 7 (with OpenSSL on `PATH`):
 
 ```powershell
-$asset = 'numera-browser-0.38.0-windows-x64.msi'
+$asset = 'numera-browser-0.38.1-windows-x64.msi'
 openssl x509 -in code-signing-cert.pem -pubkey -noout -out trusted-publisher-key.pem
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the trusted certificate' }
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature SHA256SUMS.sig SHA256SUMS

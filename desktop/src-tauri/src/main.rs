@@ -7,7 +7,7 @@ use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
 };
-use tauri::{Manager, RunEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 
 struct DesktopUpdates(Mutex<Option<Bridge>>);
 struct RuntimeLease(Mutex<Option<std::fs::File>>);
@@ -205,40 +205,52 @@ fn main() {
         })
         .build(context)
         .expect("failed to build the Numera Browser window")
-        .run(|handle, event| {
-            if matches!(event, RunEvent::Exit) {
-                // Stop and reap the engine before releasing the activation
-                // worker pipe; the update must never race a live old engine.
-                if let Some(engine) = handle.try_state::<Engine>() {
-                    if let Ok(mut owner) = engine.0.lock() {
-                        if let Some(mut child) = owner.take() {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                        }
-                    }
-                }
-                if let Some(reader) = handle.try_state::<lifecycle::Reader>() {
-                    if let Ok(mut owner) = reader.0.lock() {
-                        if let Some(thread) = owner.take() {
-                            let _ = thread.join();
-                        }
-                    }
-                }
-                if let Some(lease) = handle.try_state::<RuntimeLease>() {
-                    if let Ok(mut owner) = lease.0.lock() {
-                        owner.take();
-                    }
-                }
-                if let Some(updates) = handle.try_state::<DesktopUpdates>() {
-                    if let Ok(mut owner) = updates.0.lock() {
-                        if let Some(mut bridge) = owner.take() {
-                            bridge.stop();
-                        }
-                    }
-                }
+        .run(|handle, event| match event {
+            RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::Destroyed,
+                ..
+            } if label == "main" => {
+                shutdown(handle);
+                handle.exit(0);
             }
+            RunEvent::ExitRequested { .. } | RunEvent::Exit => shutdown(handle),
+            _ => {}
         });
 }
+
+fn shutdown(handle: &tauri::AppHandle) {
+    // Stop and reap the engine before releasing the activation
+    // worker pipe; the update must never race a live old engine.
+    if let Some(engine) = handle.try_state::<Engine>() {
+        if let Ok(mut owner) = engine.0.lock() {
+            if let Some(mut child) = owner.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    if let Some(reader) = handle.try_state::<lifecycle::Reader>() {
+        if let Ok(mut owner) = reader.0.lock() {
+            if let Some(thread) = owner.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+    if let Some(lease) = handle.try_state::<RuntimeLease>() {
+        if let Ok(mut owner) = lease.0.lock() {
+            owner.take();
+        }
+    }
+    if let Some(updates) = handle.try_state::<DesktopUpdates>() {
+        if let Ok(mut owner) = updates.0.lock() {
+            if let Some(mut bridge) = owner.take() {
+                bridge.stop();
+            }
+        }
+    }
+}
+
 fn show_dashboard(handle: &tauri::AppHandle, port: u16) {
     let url = format!("http://127.0.0.1:{port}/");
     match (handle.get_webview_window("main"), tauri::Url::parse(&url)) {

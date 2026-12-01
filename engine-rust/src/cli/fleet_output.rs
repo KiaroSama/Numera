@@ -147,6 +147,10 @@ pub fn render(
             }
         }
         "bulk-create" => {
+            if let Some(error) = payload["error"].as_str() {
+                output.say(error, Some(Tone::Red))?;
+                return Ok(true);
+            }
             let count = value_text(&payload["created"]);
             let skipped = &payload["skipped"];
             let text = output.style(&format!("Created {count} profile(s)"), Tone::Green);
