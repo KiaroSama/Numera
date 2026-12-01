@@ -1,3 +1,4 @@
+pub use super::schedule_error::ScheduleStoreError;
 use super::{atomic::write_json, locks::DataLock, repo::RepoError};
 use crate::conversion::truth;
 use serde_json::{Map, Value};
@@ -12,22 +13,6 @@ const OWNED: &[&str] = &[
     "claimedBy",
     "claimedAt",
 ];
-
-#[derive(Debug)]
-pub enum ScheduleStoreError {
-    Corrupted { path: PathBuf, reason: String },
-}
-impl std::fmt::Display for ScheduleStoreError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Corrupted { path, reason } => write!(
-                f,
-                "Schedule file {path:?} is corrupted: {reason}; nothing was written"
-            ),
-        }
-    }
-}
-impl std::error::Error for ScheduleStoreError {}
 
 pub struct ScheduleStore {
     path: PathBuf,

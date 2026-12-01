@@ -115,3 +115,106 @@ fn corrupt_schedules_are_preserved_by_all_operations() {
         unchanged(scheduler.tick().expect_err("tick corruption"));
     }
 }
+
+#[test]
+fn schedule_http_corruption_is_actionable_and_preserves_all_original_bytes()
+-> Result<(), Box<dyn std::error::Error>> {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use numera_core::http::schedule_routes::router;
+    use std::time::Duration;
+    use tower::ServiceExt;
+
+    let temporary = common::TempDirectory::new("schedule-corruption-http")?;
+    let root = temporary.path();
+    fs::create_dir(root.join("dashboard"))?;
+    fs::write(
+        root.join("dashboard/profile.json"),
+        br#"{"id":"profile","name":"Fixture"}"#,
+    )?;
+    let path = root.join("schedules.json");
+    let original = br#"[{"id":"schedule","profileId":"profile""#;
+    fs::write(&path, original)?;
+    let digest = Sha256::digest(original);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()?;
+    runtime.block_on(async {
+        for (method, route, body) in [
+            ("GET", "/api/schedules", json!(null)),
+            (
+                "POST",
+                "/api/schedules",
+                json!({"profileId":"profile","everyHours":12,"minutes":5}),
+            ),
+            ("PUT", "/api/schedules/schedule", json!({"minutes":2})),
+            ("DELETE", "/api/schedules/schedule", json!(null)),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(route)
+                .header("authorization", "Bearer fixture-api")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&body)?))?;
+            let response = tokio::time::timeout(
+                Duration::from_secs(5),
+                router(root.into(), "fixture-api").oneshot(request),
+            )
+            .await??;
+            assert_eq!(response.status(), 500);
+            let bytes = to_bytes(response.into_body(), 8192).await?;
+            let body: serde_json::Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(body["code"], "schedule_store_corrupted");
+            assert_eq!(body["preserved"], true);
+            let detail = body["detail"].as_str().ok_or("Corruption detail missing")?;
+            assert!(detail.contains("schedules.json") && detail.contains("Back up"));
+            assert!(detail.contains("invalid JSON at line"));
+            assert_eq!(fs::read(&path)?, original);
+            assert_eq!(Sha256::digest(fs::read(&path)?), digest);
+        }
+        Ok::<(), Box<dyn std::error::Error>>(())
+    })?;
+    temporary.cleanup()?;
+    Ok(())
+}
+
+#[test]
+fn schedule_http_does_not_label_unrelated_io_as_corruption()
+-> Result<(), Box<dyn std::error::Error>> {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use numera_core::http::schedule_routes::router;
+    use std::time::Duration;
+    use tower::ServiceExt;
+
+    let temporary = common::TempDirectory::new("schedule-unrelated-io")?;
+    let root = temporary.path();
+    // Reading a directory instead of the file fails on every supported host,
+    // without depending on permission bits or elevated test-user privileges.
+    fs::create_dir(root.join("schedules.json"))?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()?;
+    runtime.block_on(async {
+        let request = Request::builder()
+            .uri("/api/schedules")
+            .header("authorization", "Bearer fixture-api")
+            .body(Body::empty())?;
+        let response = tokio::time::timeout(
+            Duration::from_secs(5),
+            router(root.into(), "fixture-api").oneshot(request),
+        )
+        .await??;
+        assert_eq!(response.status(), 500);
+        let bytes = to_bytes(response.into_body(), 8192).await?;
+        assert_eq!(&bytes[..], b"Internal Server Error");
+        assert!(root.join("schedules.json").is_dir());
+        Ok::<(), Box<dyn std::error::Error>>(())
+    })?;
+    temporary.cleanup()?;
+    Ok(())
+}

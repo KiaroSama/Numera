@@ -26,4 +26,5 @@ mod repo_lookup;
 mod repo_reconcile;
 mod repo_write;
 mod restore;
+pub mod schedule_error;
 pub mod schedules;

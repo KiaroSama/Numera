@@ -89,34 +89,7 @@ pub(super) fn sensitive(option: &str) -> bool {
 }
 
 fn public_argv(argv: &[String]) -> Vec<String> {
-    let redactor = crate::job_supervisor::Redactor::new(argv, None, None);
-    let mut secret_value = false;
-    argv.iter()
-        .map(|argument| {
-            let (option, inline) = argument
-                .split_once('=')
-                .map_or((argument.as_str(), false), |(option, _)| (option, true));
-            if std::mem::take(&mut secret_value) {
-                // An invalid missing value must not hide the next sensitive
-                // option from redaction; private validation still rejects it.
-                secret_value = sensitive(option) && !inline;
-                return REDACTED.into();
-            }
-            if sensitive(option) {
-                if inline {
-                    format!("{option}={REDACTED}")
-                } else {
-                    secret_value = true;
-                    argument.clone()
-                }
-            } else if inline {
-                let value = &argument[option.len() + 1..];
-                format!("{option}={}", redactor.line(value))
-            } else {
-                redactor.line(argument)
-            }
-        })
-        .collect()
+    crate::job_supervisor::Redactor::new(argv, None, None).arguments(argv, 0)
 }
 
 pub(crate) fn seal(id: &str, root: &Path, argv: &[String]) -> io::Result<Sealed> {

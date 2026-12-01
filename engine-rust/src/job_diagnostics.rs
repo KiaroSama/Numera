@@ -91,10 +91,12 @@ impl Redactor {
 
     fn text(&self, text: &str) -> String {
         static CREDENTIAL: OnceLock<regex::Regex> = OnceLock::new();
-        let credential = CREDENTIAL.get_or_init(|| regex::Regex::new(r#"(?i)\b(?:set[-_]cookie|cookies?|(?:proxy[-_ ]?)?authorization|(?:(?:new|proxy)[-_]?)?pass(?:word|wd)?|pwd|(?:(?:access|refresh|api)[-_]?)?token|secret|api[_-]?key|rotate[-_]?url)["']?\s*[:=]"#).expect("fixed credential pattern"));
+        let credential = CREDENTIAL.get_or_init(|| regex::Regex::new(r#"(?i)\b(?:set[-_]cookie|cookies?|(?:proxy[-_ ]?)?authorization|(?:proxy[-_]?)?user(?:name)?|(?:(?:new|proxy)[-_]?)?pass(?:word|wd)?|pwd|(?:(?:access|refresh|api)[-_]?)?token|secret|api[_-]?key|rotate[-_]?url)["']?\s*[:=]"#).expect("fixed credential pattern"));
         // A plain line has no reliable end for a credential value.
         if credential.is_match(text)
             || (text.contains('\\') && credential.is_match(&text.replace('\\', "")))
+            || text.lines().any(netscape_cookie_header)
+            || text.lines().any(netscape_cookie_row)
         {
             return REDACTED.into();
         }
@@ -118,6 +120,35 @@ impl Redactor {
 
     pub(crate) fn line(&self, line: &str) -> String {
         self.line_at(line, 0)
+    }
+
+    pub(crate) fn arguments(&self, argv: &[String], depth: usize) -> Vec<String> {
+        let mut secret_value = false;
+        argv.iter()
+            .map(|argument| {
+                let (option, inline) = argument
+                    .split_once('=')
+                    .map_or((argument.as_str(), false), |(option, _)| (option, true));
+                if std::mem::take(&mut secret_value) {
+                    // Keep recognizing a following sensitive option even if
+                    // the preceding invalid option omitted its value.
+                    secret_value = sensitive(option) && !inline;
+                    REDACTED.into()
+                } else if sensitive(option) {
+                    if inline {
+                        format!("{option}={REDACTED}")
+                    } else {
+                        secret_value = true;
+                        argument.clone()
+                    }
+                } else if inline {
+                    let value = &argument[option.len() + 1..];
+                    format!("{option}={}", self.line_at(value, depth))
+                } else {
+                    self.line_at(argument, depth)
+                }
+            })
+            .collect()
     }
 
     fn line_at(&self, line: &str, depth: usize) -> String {
@@ -154,6 +185,10 @@ impl Redactor {
         }
         match value {
             Value::Object(fields) => {
+                let cookie_export = fields.get("format").and_then(Value::as_str)
+                    == Some("netscape")
+                    && fields.contains_key("profile_id")
+                    && fields.contains_key("count");
                 let mut safe = Map::new();
                 for (key, mut value) in std::mem::take(fields) {
                     let normalized = key.to_ascii_lowercase().replace(['-', '_'], "");
@@ -177,8 +212,24 @@ impl Redactor {
                             | "cookies"
                             | "setcookie"
                             | "rotateurl"
-                    ) {
+                            | "user"
+                            | "username"
+                            | "proxyuser"
+                            | "proxyusername"
+                            | "rows"
+                            | "artifacts"
+                    ) || (cookie_export && normalized == "content")
+                    {
                         value = REDACTED.into();
+                    } else if normalized == "argv"
+                        && let Some(argv) = value.as_array().and_then(|items| {
+                            items
+                                .iter()
+                                .map(|item| item.as_str().map(str::to_owned))
+                                .collect::<Option<Vec<_>>>()
+                        })
+                    {
+                        value = serde_json::json!(self.arguments(&argv, depth + 1));
                     } else {
                         self.value(&mut value, depth + 1);
                     }
@@ -195,6 +246,28 @@ impl Redactor {
             _ => {}
         }
     }
+}
+
+fn netscape_cookie_header(line: &str) -> bool {
+    line.trim() == "# Netscape HTTP Cookie File"
+}
+
+fn netscape_cookie_row(line: &str) -> bool {
+    // A diagnostic tail may start after the export header. Recognize the
+    // typed tab-separated row without depending on preceding stream state.
+    let line = line.trim();
+    let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+    let fields = line.splitn(7, '\t').collect::<Vec<_>>();
+    fields.len() == 7
+        && !fields[0].is_empty()
+        && matches!(fields[1], "TRUE" | "FALSE")
+        && matches!(fields[3], "TRUE" | "FALSE")
+        && !fields[4].is_empty()
+        && fields[4]
+            .strip_prefix('-')
+            .unwrap_or(fields[4])
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
 }
 
 fn remember(
@@ -303,6 +376,13 @@ pub(super) fn filter_stream(
             return Ok(());
         }
         let text = std::str::from_utf8(&line).ok();
+        if frame.data.is_empty() && text.is_some_and(netscape_cookie_header) {
+            // This is a secret export document, not a diagnostic. Consume it
+            // without persisting any values, including unusual multiline ones.
+            emit("[Cookie export omitted from diagnostics]")?;
+            io::copy(&mut reader, &mut io::sink())?;
+            return Ok(());
+        }
         if !frame.data.is_empty() || text.is_some_and(JsonFrame::starts) {
             if frame.push(&line) {
                 match serde_json::from_slice::<Value>(&frame.data) {

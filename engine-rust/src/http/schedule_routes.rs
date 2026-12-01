@@ -5,6 +5,7 @@ use super::{
 use crate::storage::{
     dashboard::DashboardStore,
     repo::RepoError,
+    schedule_error::ScheduleStoreError,
     schedules::{ScheduleStore, next_run_at, validate_schedule},
 };
 use axum::{
@@ -78,6 +79,7 @@ async fn list(State(state): State<Arc<ScheduleState>>) -> Response {
     .await
     {
         Ok(Ok(rows)) => Json(rows).into_response(),
+        Ok(Err(error)) => storage_failure(error),
         _ => failure(),
     }
 }
@@ -121,6 +123,7 @@ async fn add(State(state): State<Arc<ScheduleState>>, ObjectBody(body): ObjectBo
     .await
     {
         Ok(Ok(response)) => response,
+        Ok(Err(error)) => storage_failure(error),
         _ => failure(),
     }
 }
@@ -131,6 +134,7 @@ async fn update(
 ) -> Response {
     match super::admission::blocking(move || update_row(&state, &id, body)).await {
         Ok(Ok(response)) => response,
+        Ok(Err(error)) => storage_failure(error),
         _ => failure(),
     }
 }
@@ -159,11 +163,30 @@ async fn delete(State(state): State<Arc<ScheduleState>>, Path(id): Path<String>)
     match super::admission::blocking(move || state.schedules.delete(&id)).await {
         Ok(Ok(true)) => Json(json!({"ok":true})).into_response(),
         Ok(Ok(false)) => error(StatusCode::NOT_FOUND, "schedule not found"),
+        Ok(Err(error)) => storage_failure(error),
         _ => failure(),
     }
 }
 fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"detail":message}))).into_response()
+}
+fn storage_failure(error: RepoError) -> Response {
+    if let RepoError::Io(error) = &error
+        && let Some(ScheduleStoreError::Corrupted { reason, .. }) = error
+            .get_ref()
+            .and_then(|cause| cause.downcast_ref::<ScheduleStoreError>())
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "code":"schedule_store_corrupted",
+                "detail":format!("Schedule storage is corrupted ({reason}). The original schedules.json was preserved. Back up that file, then repair it or restore a valid backup before retrying."),
+                "preserved":true
+            })),
+        )
+            .into_response();
+    }
+    failure()
 }
 fn failure() -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
