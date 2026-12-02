@@ -188,6 +188,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn desktop_embeds_its_startup_page_and_uses_the_platform_shell_name()
+    -> Result<(), Box<dyn Error>> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .ok_or("repository root")?;
+        let desktop = root.join("desktop");
+        let shell = desktop.join("src-tauri");
+        let config: Value = serde_json::from_slice(&std::fs::read(shell.join("tauri.conf.json"))?)?;
+        let linux: Value =
+            serde_json::from_slice(&std::fs::read(shell.join("tauri.linux.conf.json"))?)?;
+        assert_eq!(config["build"]["frontendDist"], "../ui");
+        assert_eq!(config["mainBinaryName"], "Numera Browser");
+        assert_eq!(linux["mainBinaryName"], "numera");
+        assert_eq!(config["app"]["windows"][0]["backgroundColor"], "#0a0c11");
+        let splash = std::fs::read_to_string(shell.join("../ui/index.html"))?;
+        assert!(
+            splash.contains("window.numeraError")
+                && splash.contains("<title>Numera Browser</title>")
+        );
+        assert!(!splash.contains("src=\"") && !splash.contains("href=\""));
+        let product = include_str!("product.rs");
+        assert!(!product.contains("frontendDist"));
+        assert!(!desktop.join(".cargo").exists() && !shell.join(".cargo").exists());
+        for setting in [
+            product.to_owned(),
+            std::fs::read_to_string(root.join(".github/workflows/native-ci.yml"))?,
+            std::fs::read_to_string(root.join(".github/workflows/desktop-contracts.yml"))?,
+            std::fs::read_to_string(root.join(".github/workflows/release.yml"))?,
+        ] {
+            assert!(setting.contains("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"));
+            assert!(setting.contains("CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS"));
+            assert!(setting.contains("-C target-feature=+crt-static"));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn rejects_missing_failed_or_ambiguous_compiler_evidence() {
         for messages in [b"".as_slice(), b"{\"reason\":\"build-finished\",\"success\":false}",
             b"{\"reason\":\"build-finished\",\"success\":true}",

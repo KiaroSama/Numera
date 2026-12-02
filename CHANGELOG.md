@@ -4,6 +4,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-02
+
+- Integrate PRs #131, #134 and #135 and Dependabot updates #122 through #129.
+- Close audit items R01 through R08. Keep detached cookie exports inside the allowed directory, use dot-free Scrapling generation IDs, and validate repair and rollback through the normal runtime loader. Delete workflows according to their mode, report aggregate fleet outcomes across CLI, HTTP and MCP, and use the prepared HTTPS relay in browser launch and options. Add bounded workflow result previews, JSON and CSV exports, typed failures, and explicit page selection.
+- Upgrade Scrapling to 0.5.2. Use `RemoteSession` for Chromium-only `cdp_attach` and refuse it for Camoufox/Firefox. Support `SCRAPLING_EXECUTABLE_PATH`, resolve links against `<base href>` while skipping `file://`, and support adaptive selectors and XPath scalar results.
+- Embed `desktop/ui/index.html` so WebView2 no longer opens on `ERR_FILE_NOT_FOUND`. Name the Windows desktop executable `Numera Browser.exe` and keep `numera` on Linux. Remove the tracked desktop `.cargo/config.toml` and keep static MSVC CRT linking in CI and xtask.
+- Add a dashboard Help menu with project links and Donate addresses. The CLI, HTTP API and MCP expose the same support details.
+
 ## [0.38.1] - 2026-12-01
 
 - Reject unsupported Camoufox profile writes from the CLI, MCP and HTTP batch endpoints before saving any profiles.

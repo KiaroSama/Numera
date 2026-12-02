@@ -42,6 +42,7 @@ impl Scope {
             .collect()
     }
 
+    #[cfg(any(feature = "native-browser", test))]
     pub(super) fn page_ref(&self, guid: &str) -> String {
         format!(
             "p-{}-{}-{}",

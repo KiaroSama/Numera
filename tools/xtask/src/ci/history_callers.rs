@@ -15,7 +15,7 @@ const SESSION: &str = "engine-rust/src/ownership/session.rs";
 // Reviewed current callers retain grouped browser receipts and retry dropped
 // sessions with the original tree and reservation. Cancellation precedes spawn.
 // Historical tree/claim/parser blobs and their named assertions stay frozen.
-const SESSION_CLASSIFIED: &str = "2a4ce408eb3d6f555a107f4d43add11cf118fdbdf6a7bdcca69dd9039a126c46";
+const SESSION_CLASSIFIED: &str = "a8d903cbf435e98721ae3a390f5f778e4da12df49e84bd9752d955306eae8123";
 const UNIT_REPORT_CURRENT: &str =
     "11032b8cd83cca03b9a36d820c20be5e3f1375d38c0342a8b497d1beedb6c778";
 const MACOS_TREE: &str = "201260e01da09fea13951ba61ab0265faa68499554d4cfefaf712a179dc8b36b";
@@ -493,10 +493,9 @@ fn log_retention_callers(
         root,
         case,
         path,
-        // The reviewed current caller adds private argument/framing modules;
-        // the selected historical runtime log bytes and constructor bridge
-        // remain exact and unchanged.
-        "bc6c216e93f2d3ff97f4933dfaace766fef8dbb24ea502571bd1c10fe7a0a56e",
+        // The current caller adds support_info; the selected runtime log and
+        // the constructor bridge remain unchanged.
+        "116127254790258594f011a0223bed549bc594628ba1b1942be53933195f9570",
     )?;
     let current = fs::read(root.join(RUNTIME_LOG))?;
     let current_sha = super::sha(&current);

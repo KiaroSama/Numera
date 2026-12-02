@@ -1070,9 +1070,9 @@ fn clock_and_pool_caller_controls() -> TestResult {
                 assert!(String::from_utf8_lossy(&bridge.bytes).contains(field));
             }
         } else {
+            let launch = std::str::from_utf8(&bridge.bytes)?;
             assert!(
-                String::from_utf8_lossy(&bridge.bytes)
-                    .contains("driver.family().options_backend()")
+                launch.contains("family.options_backend()") && launch.contains("options::build(")
             );
         }
     }
