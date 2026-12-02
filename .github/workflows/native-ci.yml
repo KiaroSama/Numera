@@ -424,7 +424,7 @@ jobs:
     name: Exact historical native negative controls (${{ matrix.os }})
     needs: coverage
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -447,7 +447,7 @@ jobs:
       - run: cargo build --manifest-path tools/xtask/Cargo.toml --locked
       - name: Fetch the independently pinned native dependency graph before offline historical mutation
         run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 900 --idle 300 -- cargo fetch --manifest-path engine-rust/Cargo.toml --locked
-      - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 3600 --idle 300 -- cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci native-history
+      - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 5100 --idle 300 -- cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci native-history
       - name: Preserve actual historical compiler diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

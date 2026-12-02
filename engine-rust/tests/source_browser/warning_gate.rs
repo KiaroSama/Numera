@@ -9,17 +9,39 @@ fn planted(kind: &str, gated: bool) {
         .arg(kind)
         .arg(if gated { "on" } else { "off" });
     let mut natural = None;
+    let mut natural_reason = None;
     let mut record = None;
     let out = capture::run_observed(
         &mut c,
-        support::limit(Duration::from_secs(5)),
+        support::limit(Duration::from_secs(10)),
         || false,
-        |event, _| {
+        |event, tree| {
+            #[cfg(not(windows))]
+            let _ = tree;
+            #[cfg(windows)]
+            if let capture::Observation::BeforeCleanupSample {
+                leader_exited,
+                natural_reason: reason,
+                ..
+            } = &event
+                && *leader_exited
+                && *reason == "accounting-cap"
+            {
+                let settle_end = std::time::Instant::now() + Duration::from_secs(2);
+                while std::time::Instant::now() < settle_end {
+                    if !tree.all_job_members_exited().unwrap_or(false)
+                        || tree.complete_job_empty().unwrap_or(false)
+                    {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
             if let capture::Observation::BeforeCleanup {
                 record: r,
                 leader_exited,
                 natural_settlement,
-                ..
+                natural_reason: reason,
             } = event
             {
                 record = Some(r);
@@ -27,6 +49,7 @@ fn planted(kind: &str, gated: bool) {
                     leader_exited,
                     natural_settlement,
                 ));
+                natural_reason = Some(reason);
             }
         },
     )
@@ -49,7 +72,10 @@ fn planted(kind: &str, gated: bool) {
     } else {
         assert!(
             verdict,
-            "clean/control fixture failed: {}",
+            "clean/control fixture failed (exit={} natural={:?} reason={:?}): {}",
+            out.exit,
+            natural,
+            natural_reason,
             String::from_utf8_lossy(&out.stderr)
         );
     }

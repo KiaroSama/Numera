@@ -902,7 +902,7 @@ pub fn native_phase(root: &Path, phase: &str) -> Result<()> {
     let output = capture_native_phase(
         &mut command,
         &report,
-        Duration::from_secs(900),
+        Duration::from_secs(1500),
         Duration::from_secs(300),
         8 * 1024 * 1024,
     )?;

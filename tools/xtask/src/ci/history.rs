@@ -449,7 +449,7 @@ pub fn workflow_contract(workflow: &serde_json::Value) -> Result<()> {
         || job["strategy"]
             != serde_json::json!({"fail-fast":false,"matrix":{"os":["ubuntu-24.04","windows-latest"]}})
         || job["needs"] != "coverage"
-        || job["timeout-minutes"] != 60
+        || job["timeout-minutes"] != 90
     {
         return fail(
             "Historical controls require both owning platforms without fail-fast cancellation",

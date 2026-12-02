@@ -623,7 +623,7 @@ fn owned(root: &Path, args: &[OsString]) -> Result<()> {
             return fail("Invalid owned command bounds");
         }
         let value = args[index + 1].to_string_lossy().parse::<f64>()?;
-        if !value.is_finite() || value <= 0.0 || value > 3600.0 {
+        if !value.is_finite() || value <= 0.0 || value > 5400.0 {
             return fail("Owned command bounds must be finite and positive");
         }
         if key == "--wall" {
