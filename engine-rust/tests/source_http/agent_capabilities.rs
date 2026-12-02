@@ -484,6 +484,13 @@ pub(super) fn capabilities() -> Vec<Capability> {
             transport: false,
         },
         Capability {
+            name: "scraplingCancelExtraction",
+            method: "POST",
+            path: "/api/integrations/scrapling/extractions/{job_id}/cancel",
+            commands: &[],
+            transport: true,
+        },
+        Capability {
             name: "scraplingUpdateCheck",
             method: "POST",
             path: "/api/integrations/scrapling/updates/check",

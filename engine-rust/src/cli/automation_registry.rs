@@ -79,7 +79,7 @@ pub(super) fn commands() -> Vec<Command> {
         group("workflow", "Save and run QA or scoped extraction workflows", vec![
             leaf("list", "List saved workflows"),
             leaf("save", "Save a versioned extraction or local QA workflow").arg(option("workflow", "workflow", "Workflow definition as a JSON object").required(true)),
-            leaf("delete", "Delete a saved QA workflow").arg(positional("id", "Workflow slug")),
+            leaf("delete", "Delete a saved QA or extraction workflow; retain run history").arg(positional("id", "Workflow slug")),
             leaf("run", "Run a saved workflow and return a report for each profile")
                 .arg(positional("id", "Workflow slug")).arg(repeated("profile_ids", "profile", "Profile ID; repeat up to four times. Required for QA."))
                 .after_help("Exit codes: 0 succeeded, 1 failed, 3 partial, 4 outcome unknown, 130 cancelled."),

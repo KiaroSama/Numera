@@ -12,7 +12,7 @@ mod engine_built_identity_is_not_claimed {
         assert!(
             texts(".ps-summary dd")
                 .iter()
-                .filter(|t| t.contains("· generated"))
+                .filter(|t| t.contains("· not applied by Camoufox"))
                 .count()
                 > 5
         );
@@ -24,6 +24,7 @@ mod engine_built_identity_is_not_claimed {
         let summary = node(".ps-summary").text_content().unwrap();
         assert!(summary.contains("Chrome 128.0.0.0"));
         assert!(!summary.contains("· generated"));
+        assert!(!summary.contains("· not applied by Camoufox"));
     });
 }
 mod extension_icon_auth {

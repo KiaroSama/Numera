@@ -102,3 +102,54 @@ fn unknown_profile_fails_inline_and_in_detached_history() -> Result<(), Box<dyn 
     temporary.cleanup()?;
     Ok(())
 }
+
+#[test]
+fn detached_extraction_without_result_retention_is_refused_before_spawn()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temporary = common::TempDirectory::new("workflow-detached-retention")?;
+    let root = temporary.path();
+    let definition = r#"{"id":"extract","name":"Extract","schema_version":1,"revision":1,"mode":"extract","profile_ids":["missing"],"origins":["https://example.org"],"steps":[{"origin":"https://example.org","selector":"p::text"}]}"#;
+    assert_eq!(
+        run(root, &["workflow", "save", "--workflow", definition])?.0,
+        0
+    );
+    let output = engine_command(root, &["workflow", "run", "extract", "--detach"]).output()?;
+    assert!(!output.status.success());
+    let message = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(message.contains("retain_results=true"), "{message}");
+    let (_, jobs) = run(root, &["jobs", "list"])?;
+    assert!(jobs["jobs"].as_array().is_none_or(Vec::is_empty), "{jobs}");
+    temporary.cleanup()?;
+    Ok(())
+}
+
+#[test]
+fn disabled_scrapling_update_cannot_report_successful_activation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temporary = common::TempDirectory::new("scrapling-disabled-apply")?;
+    let root = temporary.path();
+    let output = engine_command(root, &["scrapling", "update", "apply"])
+        .env("NUMERA_SCRAPLING_DISABLED", "1")
+        .output()?;
+    let response: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(response["enabled"], false);
+    assert_eq!(response["available"], false);
+    assert_eq!(output.status.code(), Some(1), "{response}");
+    let status = engine_command(root, &["scrapling", "status"])
+        .env("NUMERA_SCRAPLING_DISABLED", "1")
+        .output()?;
+    assert!(
+        status.status.success(),
+        "Diagnostic status remains readable while disabled"
+    );
+    assert!(
+        !root.join("scrapling").exists(),
+        "Disabled installation wrote runtime state"
+    );
+    temporary.cleanup()?;
+    Ok(())
+}

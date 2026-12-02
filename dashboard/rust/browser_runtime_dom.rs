@@ -251,6 +251,9 @@ pub fn start() -> Result<(), JsValue> {
                 if alive() && snapshot().view == "workflows" && !snapshot().busy {
                     parity::load_runs().await;
                 }
+                if alive() && snapshot().view == "engines" {
+                    parity::load_scrapling().await;
+                }
                 if alive() {
                     draw();
                 }

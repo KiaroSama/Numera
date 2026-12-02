@@ -5,6 +5,20 @@ const SCRAPLING: &str = "/api/integrations/scrapling";
 const WORKFLOWS: &str = "/api/workflows";
 const RUNS: &str = "/api/workflows/runs";
 
+fn extraction_id() -> Result<String, ApiError> {
+    let crypto = Reflect::get(window().as_ref(), &JsValue::from_str("crypto")).map_err(network)?;
+    let bytes = js_sys::Uint8Array::new_with_length(16);
+    call(&crypto, "getRandomValues", &[bytes.clone().into()]).map_err(network)?;
+    Ok(format!(
+        "extract-{}",
+        bytes
+            .to_vec()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    ))
+}
+
 async fn array(path: &str, key: &str) -> Result<Value, String> {
     let v = request("GET", path, None).await.map_err(|e| e.message)?;
     if v[key].is_array() {
@@ -128,7 +142,7 @@ pub(super) async fn identity(a: &App, id: &str, regenerate: bool) -> Result<(), 
         }
         Ok(record) if record.is_null() => Ok(Value::Null),
         Ok(record) if record["profile_id"] == id && record["generator_version"].is_string() => Ok(
-            json!({"schema_version":record["schema_version"],"generator_version":record["generator_version"],"created_at":record["created_at"],"updated_at":record["updated_at"]}),
+            json!({"schema_version":record["schema_version"],"generator_version":record["generator_version"],"created_at":record["created_at"],"updated_at":record["updated_at"],"migration_status":record["migration_status"],"migration_reason":record["migration_reason"]}),
         ),
         Ok(_) => Err("The engine did not return persisted identity metadata.".into()),
         Err(error) if regenerate => return Err(error),
@@ -236,23 +250,116 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
         }
         "scrapling-extract" => {
             let (profile, origin, selector) = target(a, "extract", true)?;
-            change(|a| a.scrapling_preview = Ok(Value::Null));
+            let job_id = extraction_id()?;
+            change(|a| {
+                a.scrapling_preview = Ok(Value::Null);
+                a.scrapling_extraction = Some(ScraplingExtraction {
+                    job_id: job_id.clone(),
+                    cancel_pending: false,
+                    cancel_requested: false,
+                });
+            });
             draw();
-            let result = request("POST", &format!("{SCRAPLING}/extract"), Some(json!({"schema_version":1,"profile_id":profile,"origin":origin,"selector":selector,"mode":"page_snapshot"}))).await.and_then(|v| {
-                if v["rows"].is_array() { Ok(v) } else { Err(fail("The engine did not return extraction rows.")) }
-            }).map_err(|e| e.message);
+            let body = json!({
+                "schema_version":1,"job_id":job_id,"profile_id":profile,
+                "origin":origin,"selector":selector,"mode":"page_snapshot"
+            });
+            let result = request("POST", &format!("{SCRAPLING}/extract"), Some(body))
+                .await
+                .and_then(|v| {
+                    if v["rows"].is_array()
+                        && v["job_id"] == job_id
+                        && matches!(
+                            s(&v, "status"),
+                            "succeeded"
+                                | "invalid_selector"
+                                | "unavailable"
+                                | "failed"
+                                | "cancelled"
+                                | "outcome_unknown"
+                        )
+                    {
+                        Ok(v)
+                    } else {
+                        Err(fail(
+                            "The engine did not return a matching extraction result.",
+                        ))
+                    }
+                })
+                .map_err(|e| e.message);
             if alive() {
-                change(|a| a.scrapling_preview = result);
+                change(|a| {
+                    if a.scrapling_extraction
+                        .as_ref()
+                        .is_some_and(|job| job.job_id == job_id)
+                    {
+                        a.scrapling_preview = result;
+                        a.scrapling_extraction = None;
+                    }
+                });
             }
         }
+        "scrapling-extract-cancel" => {
+            let Some(job) = a
+                .scrapling_extraction
+                .as_ref()
+                .filter(|job| job.job_id == id && !job.cancel_pending && !job.cancel_requested)
+            else {
+                return Ok(true);
+            };
+            let job_id = job.job_id.clone();
+            change(|a| {
+                if let Some(job) = &mut a.scrapling_extraction {
+                    job.cancel_pending = true;
+                }
+            });
+            draw();
+            let result = request(
+                "POST",
+                &format!("{SCRAPLING}/extractions/{job_id}/cancel"),
+                None,
+            )
+            .await
+            .and_then(|v| {
+                if v["job_id"] == job_id && v["cancel_requested"] == true {
+                    Ok(())
+                } else {
+                    Err(fail(
+                        "The engine did not acknowledge extraction cancellation.",
+                    ))
+                }
+            });
+            if alive() {
+                change(|a| {
+                    if let Some(job) = a
+                        .scrapling_extraction
+                        .as_mut()
+                        .filter(|job| job.job_id == job_id)
+                    {
+                        job.cancel_pending = false;
+                        job.cancel_requested = result.is_ok();
+                    }
+                });
+            }
+            result?;
+        }
         "workflow-refresh" => load_workflows().await,
+        "workflow-retain" => change(|a| {
+            a.parity_form["workflow_retain_results"] =
+                json!(a.parity_form["workflow_retain_results"] != true);
+        }),
         "workflow-save" => {
+            if a.parity_form["workflow_retain_results"] != true {
+                return Err(fail(
+                    "Enable result retention before saving a background extraction workflow.",
+                ));
+            }
             let (profile, origin, selector) = target(a, "workflow", false)?;
             let name = s(&a.parity_form, "workflow_name").trim();
             if name.is_empty() || name.len() > 120 {
                 return Err(fail("Enter a workflow name of 1 to 120 bytes."));
             }
-            let definition = json!({"schema_version":1,"mode":"extract","id":local_id(),"name":name,"revision":1,"profile_ids":[profile],"origins":[origin],"steps":[{"origin":origin,"selector":selector}]});
+            let definition = json!({"schema_version":1,"mode":"extract","id":local_id(),"name":name,"revision":1,"retain_results":true,"profile_ids":[profile],"origins":[origin],"steps":[{"origin":origin,"selector":selector}]});
             request("POST", WORKFLOWS, Some(definition)).await?;
             load_workflows().await;
         }
@@ -265,6 +372,11 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
                 .and_then(Value::as_array)
                 .and_then(|defs| defs.iter().find(|d| d["id"] == id))
                 .ok_or_else(|| fail("Refresh saved workflows before running one."))?;
+            if definition["mode"] == "extract" && definition["retain_results"] != true {
+                return Err(fail(
+                    "This workflow does not retain results. Use the CLI foreground command or save a revision with result retention before starting it here.",
+                ));
+            }
             let mut body = json!({"background":definition["mode"] == "extract"});
             if definition["mode"] != "extract" {
                 let target = s(&a.parity_form, "workflow_profile");
@@ -285,6 +397,24 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
             let result = request("POST", &path, None).await;
             load_runs().await;
             result?;
+        }
+        "workflow-export" => {
+            let run = a
+                .workflow_runs
+                .as_ref()
+                .ok()
+                .and_then(Value::as_array)
+                .and_then(|runs| runs.iter().find(|run| run["run_id"] == id))
+                .or_else(|| (a.workflow_result["run_id"] == id).then_some(&a.workflow_result))
+                .ok_or_else(|| fail("Refresh workflow history before exporting a result."))?;
+            let encoded = workflow_artifact_json(run)
+                .map_err(fail)?
+                .ok_or_else(|| fail("This run has no retained extraction results."))?;
+            download(
+                &format!("workflow-{}-results.json", filename(id)),
+                &encoded,
+                "application/json",
+            )?;
         }
         "identity-regenerate" => {
             let Some(ed) = a.editor.as_ref().filter(|ed| {

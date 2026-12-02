@@ -57,6 +57,24 @@ pub fn number(v: &Value, key: &str) -> u64 {
 pub fn list(v: &Value) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
+pub fn workflow_artifact_json(run: &Value) -> Result<Option<String>, &'static str> {
+    let artifacts = &run["artifacts"];
+    if artifacts.is_null() {
+        return Ok(None);
+    }
+    let items = artifacts
+        .as_array()
+        .ok_or("The engine did not return a valid workflow result array")?;
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let encoded = serde_json::to_string(artifacts)
+        .map_err(|_| "The workflow results could not be encoded")?;
+    if encoded.len() > 64 * 1024 {
+        return Err("Results exceed the supported preview and export limit");
+    }
+    Ok(Some(encoded))
+}
 pub fn strings(v: &Value) -> Vec<String> {
     v.as_array()
         .into_iter()

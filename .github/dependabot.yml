@@ -54,6 +54,13 @@ updates:
     open-pull-requests-limit: 5
     labels: [dependencies, security]
 
+  - package-ecosystem: pip
+    directory: /engine-rust/requirements/scrapling-parser
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [dependencies, engine]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

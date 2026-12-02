@@ -341,7 +341,7 @@
     "/api/workflows/{id}/run": {
       "post": {
         "summary": "Run a saved workflow",
-        "description": "Run authorized extraction or local QA steps. CLI exits: 0 succeeded, 1 failed, 3 partial, 4 unknown, 130 cancelled.",
+        "description": "Run authorized extraction or local QA steps. CLI exits: 0 succeeded, 1 failed, 3 partial, 4 unknown, 130 cancelled. Background extraction requires retain_results=true so successful selected results remain retrievable. Foreground calls return bounded selected results without enabling retention.",
         "operationId": "native_workflow_run",
         "security": [
           {},
@@ -1470,6 +1470,74 @@
           }
         ]
       }
+    },
+    "/api/integrations/scrapling/extractions/{job_id}/cancel": {
+      "post": {
+        "summary": "Request cancellation of an active extraction",
+        "description": "Uses the job_id supplied to an extraction running in this Manager service. Repeated requests are accepted while active; a settled or unknown extraction returns404. CLI foreground callers use interruption, and detached jobs use jobs stop.",
+        "operationId": "native_scrapling_cancel",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NativePortableId"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "$ref": "#/components/responses/NativeError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          },
+          "422": {
+            "$ref": "#/components/responses/NativeError422"
+          },
+          "500": {
+            "$ref": "#/components/responses/NativeError500"
+          },
+          "202": {
+            "description": "Cancellation requested; await the original extraction response for settlement. The browser session stays owned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "job_id",
+                    "cancel_requested"
+                  ],
+                  "properties": {
+                    "job_id": {
+                      "$ref": "#/components/schemas/NativePortableId"
+                    },
+                    "cancel_requested": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2171,6 +2239,12 @@
                 ]
               }
             }
+          },
+          "runtimes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NativeScraplingRuntime"
+            }
           }
         },
         "required": [
@@ -2186,7 +2260,8 @@
           "progress",
           "blocked_candidates",
           "auto_update",
-          "capabilities"
+          "capabilities",
+          "runtimes"
         ]
       },
       "NativeProductWorkflow": {
@@ -2251,6 +2326,11 @@
             },
             "minItems": 1,
             "maxItems": 16
+          },
+          "retain_results": {
+            "type": "boolean",
+            "default": false,
+            "description": "Explicit consent to retain bounded selected results in run history. Raw page HTML is never stored. Background HTTP and detached CLI runs require true."
           }
         },
         "required": [
@@ -2345,6 +2425,14 @@
                       },
                       "truncated": {
                         "type": "boolean"
+                      },
+                      "artifact_index": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Index into this response artifacts array; null if no preview is available or retention is disabled in stored history."
                       }
                     },
                     "required": [
@@ -2366,7 +2454,43 @@
           },
           "artifacts": {
             "type": "array",
-            "items": {}
+            "description": "At most64KiB of serialized selected-result previews across the run; omitted from persisted history unless retain_results is true. Truncation is explicit.",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "required": [
+                "profile_id",
+                "step",
+                "origin",
+                "selector",
+                "result"
+              ],
+              "properties": {
+                "profile_id": {
+                  "$ref": "#/components/schemas/NativePortableId"
+                },
+                "step": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                },
+                "origin": {
+                  "type": "string"
+                },
+                "selector": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "result": {
+                  "$ref": "#/components/schemas/NativeScraplingResult"
+                }
+              }
+            }
+          },
+          "retain_results": {
+            "type": "boolean",
+            "default": false,
+            "description": "Explicit consent to retain bounded selected results in run history. Raw page HTML is never stored. Background HTTP and detached CLI runs require true."
           }
         },
         "required": [
@@ -2558,6 +2682,17 @@
       "NativeEffectiveIdentity": {
         "type": "object",
         "properties": {
+          "migration_status": {
+            "type": "string",
+            "enum": [
+              "requires_migration"
+            ],
+            "description": "Present when the stored generator or engine/resource generation cannot be replayed. Launch also checks the selected runtime generation."
+          },
+          "migration_reason": {
+            "type": "string",
+            "description": "Action required before replaying an old or unsupported identity."
+          },
           "schema_version": {
             "type": "integer"
           },
@@ -2587,17 +2722,6 @@
           "updated_at": {
             "type": "integer",
             "minimum": 0
-          },
-          "migration_status": {
-            "type": "string",
-            "enum": [
-              "requires_migration"
-            ],
-            "description": "Present when the stored generator or engine/resource generation cannot be replayed. Launch also checks the selected runtime generation."
-          },
-          "migration_reason": {
-            "type": "string",
-            "description": "Action required before replaying an old or unsupported identity."
           }
         },
         "required": [
@@ -2611,6 +2735,198 @@
           "created_at",
           "updated_at"
         ]
+      },
+      "NativeScraplingRuntime": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/NativeScraplingProvenance"
+          }
+        },
+        "required": [
+          "version",
+          "generation",
+          "provenance"
+        ],
+        "additionalProperties": false,
+        "description": "One preserved runtime generation. Missing provenance does not disable a legacy generation or change its existing ownership and rollback behavior."
+      },
+      "NativeScraplingProvenance": {
+        "description": "Recorded means a supported receipt was read from a regular file of at most 65536 bytes; its values are not newly revalidated against the current dependency lock. Unrecorded means no receipt exists; invalid means the bounded receipt could not be read as the supported typed structure. None of these states claims continuous attestation of installed files.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "recorded"
+                ]
+              },
+              "manifest": {
+                "$ref": "#/components/schemas/NativeParserRuntimeManifest"
+              }
+            },
+            "required": [
+              "state",
+              "manifest"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "unrecorded"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "invalid"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "NativeParserRuntimeManifest": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1
+          },
+          "captured_at_utc": {
+            "type": "string",
+            "description": "The installer writes its UTC RFC3339 capture time; the receipt reader preserves the stored string."
+          },
+          "requirements_sha256": {
+            "type": "string",
+            "description": "The installer writes a lowercase SHA-256 digest; the receipt reader preserves the stored string."
+          },
+          "worker_sha256": {
+            "type": "string",
+            "description": "The installer writes a lowercase SHA-256 digest; the receipt reader preserves the stored string."
+          },
+          "python": {
+            "$ref": "#/components/schemas/NativeParserPythonIdentity"
+          },
+          "bootstrap_tools": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Recorded bootstrap-tool versions. The current installer allows pip and optional setuptools and requires pip; existing receipts are read as a string-to-string map without applying that current writer policy."
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NativeParserDependency"
+            }
+          }
+        },
+        "required": [
+          "schema_version",
+          "captured_at_utc",
+          "requirements_sha256",
+          "worker_sha256",
+          "python",
+          "bootstrap_tools",
+          "dependencies"
+        ],
+        "additionalProperties": false,
+        "description": "Typed receipt preserved for a runtime generation. The installer writes it only after complete dependency reconciliation, pip check and real parser health, before activation. Reading an existing receipt does not revalidate its field values. Page HTML and extraction rows are not included."
+      },
+      "NativeParserPythonIdentity": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The current installer requires CPython 3.11 or newer and writes the exact version. Existing receipt values are read without repeating that installation check."
+          },
+          "implementation": {
+            "type": "string",
+            "description": "The current installer writes cpython; the receipt reader preserves the stored string."
+          },
+          "cache_tag": {
+            "type": "string"
+          },
+          "system": {
+            "type": "string"
+          },
+          "machine": {
+            "type": "string"
+          },
+          "executable_sha256": {
+            "type": "string",
+            "description": "The installer writes the executable SHA-256; reading this receipt is not a fresh executable integrity check."
+          }
+        },
+        "required": [
+          "version",
+          "implementation",
+          "cache_tag",
+          "system",
+          "machine",
+          "executable_sha256"
+        ],
+        "additionalProperties": false,
+        "description": "Interpreter version, reported platform and the SHA-256 of its executable. This does not attest the complete host Python installation."
+      },
+      "NativeParserDependency": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The installer writes the normalized locked distribution name."
+          },
+          "version": {
+            "type": "string"
+          },
+          "artifact": {
+            "type": "string",
+            "description": "The installer writes the approved wheel filename."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "The installer writes the approved lowercase wheel SHA-256."
+          },
+          "source": {
+            "type": "string",
+            "description": "The installer requires credential-free official HTTPS wheel sources and records the original official Scrapling source. The reader preserves the stored string without making a fresh origin-verification claim."
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "artifact",
+          "sha256",
+          "source"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {

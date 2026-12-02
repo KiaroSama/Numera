@@ -8,7 +8,6 @@ use crate::{
     ownership::registry::Registry,
     storage::{
         atomic,
-        locks::DataLock,
         paths::safe_id,
         repo::{ProfileRepo, RepoError},
     },
@@ -272,10 +271,23 @@ impl Workflows<'_> {
         atomic::write_bytes(&path, &bytes)
     }
     pub(crate) fn delete(&self, id: &str) -> io::Result<()> {
-        let path = self.path(id)?;
-        let lock = DataLock::transaction(self.0)?;
+        let qa_path = self.path(id)?;
+        let product_path = self.0.join("product-workflows").join(format!("{id}.json"));
+        let lock = product::ProductStore(self.0).definitions_lock()?;
         let _guard = lock.acquire_configured()?;
-        fs::remove_file(path)
+        let present = |path: &Path| match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.file_type().is_file() => Ok(true),
+            Ok(_) => Err(invalid("Workflow must be a regular file")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        };
+        match (present(&qa_path)?, present(&product_path)?) {
+            (true, true) => Err(invalid(
+                "Multiple workflow definitions use this ID; preserve both and resolve the conflict",
+            )),
+            (false, true) => fs::remove_file(product_path),
+            _ => fs::remove_file(qa_path),
+        }
     }
     pub(crate) fn load(&self, id: &str) -> io::Result<LocalWorkflow> {
         let path = self.path(id)?;
@@ -519,6 +531,10 @@ pub(crate) fn profile_ip_check(repo: &ProfileRepo, id: &str, now: f64) -> Result
         "hint": if profile.proxy.is_none() { Some("No proxy is configured; no external IP probe was made") } else if observed["ok"] != true { Some("Check the configured proxy's address, credentials, and connectivity") } else { None }}),
     )
 }
+
+#[cfg(test)]
+#[path = "workflow_delete_tests.rs"]
+mod delete_tests;
 
 #[cfg(test)]
 mod tests {

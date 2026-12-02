@@ -1,0 +1,63 @@
+name: Optional Scrapling parser verification
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  parser:
+    name: Real parser (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            os: windows-2025
+            system: windows
+            architecture: x64
+          - platform: windows-arm64
+            os: windows-11-arm
+            system: windows
+            architecture: arm64
+          - platform: linux-x64
+            os: ubuntu-24.04
+            system: linux
+            architecture: x64
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            system: linux
+            architecture: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.architecture }}
+      - name: Verify locked wheels, real parser limits and negative controls
+        run: >-
+          python -I -B tools/scrapling-parser/verify_runtime.py
+          --work-directory "${{ runner.temp }}/numera-parser-ci"
+          --output "build/parser-evidence/report.json"
+          --architecture "${{ matrix.architecture }}"
+          --system "${{ matrix.system }}"
+      - name: Preserve exact runtime and parser verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scrapling-parser-${{ matrix.platform }}-${{ github.sha }}
+          path: build/parser-evidence/
+          if-no-files-found: error
+          retention-days: 7

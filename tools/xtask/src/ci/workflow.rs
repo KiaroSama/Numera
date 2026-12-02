@@ -222,6 +222,7 @@ pub fn dependency_updates(document: &Value) -> Result<()> {
         ("cargo", "/tools/xtask"),
         ("cargo", "/tools/xtask/lifecycle-tests"),
         ("cargo", "/tools/security-scan"),
+        ("pip", "/engine-rust/requirements/scrapling-parser"),
         ("github-actions", "/"),
         (
             "github-actions",
@@ -248,10 +249,20 @@ pub fn dependency_updates(document: &Value) -> Result<()> {
         .collect::<Result<BTreeSet<_>>>()?;
     if document["version"] != 2 || actual != expected || actual.len() != updates.len() {
         return fail(
-            "Dependency updates must cover all seven Cargo crates, workflows, external composite actions and Docker exactly once",
+            "Dependency updates must cover all seven Cargo crates, the optional parser lock, workflows, external composite actions and Docker exactly once",
         );
     }
     for row in updates {
+        if row["package-ecosystem"] == "pip"
+            && (!matches!(
+                row["schedule"]["interval"].as_str(),
+                Some("daily" | "weekly")
+            ) || row["open-pull-requests-limit"] == 0)
+        {
+            return fail(
+                "Optional parser lock updates must remain enabled on a daily or weekly schedule",
+            );
+        }
         if row["package-ecosystem"] == "github-actions"
             && row["directory"] != "/"
             && (row["schedule"]["interval"] != "weekly" || row["open-pull-requests-limit"] == 0)

@@ -141,8 +141,10 @@ pub async fn handle(act: &str, id: &str) -> Result<(), ApiError> {
             | "scrapling-extract"
             | "workflow-refresh"
             | "workflow-save"
+            | "workflow-retain"
             | "workflow-run"
             | "workflow-cancel"
+            | "workflow-export"
             | "identity-regenerate"
     );
     if managed {

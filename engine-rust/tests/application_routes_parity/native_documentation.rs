@@ -16,6 +16,10 @@ const PUBLIC: &[(&str, &[&str])] = &[
     ("/api/workflows/runs/{run_id}/cancel", &["post"]),
     ("/api/integrations/scrapling/status", &["get"]),
     ("/api/integrations/scrapling/extract", &["post"]),
+    (
+        "/api/integrations/scrapling/extractions/{job_id}/cancel",
+        &["post"],
+    ),
     ("/api/integrations/scrapling/updates/check", &["post"]),
     ("/api/integrations/scrapling/updates/apply", &["post"]),
     ("/api/integrations/scrapling/updates/config", &["put"]),
@@ -153,7 +157,7 @@ fn served_openapi_covers_native_routes_and_requires_the_reviewed_update_offer()
             }).collect();
         assert_eq!(actual, expected, "The native public route catalog changed without review");
         for (path, methods) in PUBLIC {
-            let concrete = path.replace("{id}", "fixture").replace("{action}", "snapshot").replace("{run_id}", "fixture");
+            let concrete = path.replace("{id}", "fixture").replace("{action}", "snapshot").replace("{run_id}", "fixture").replace("{job_id}", "fixture");
             // TRACE observes the router's actual method table without invoking
             // browser, acquisition, update or workflow mutation handlers.
             let response = tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(

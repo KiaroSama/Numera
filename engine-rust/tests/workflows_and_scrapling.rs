@@ -129,3 +129,187 @@ fn explicit_origin_and_parser_bounds_are_required() -> Result<(), Box<dyn std::e
     assert!(request.validate().is_err());
     Ok(())
 }
+
+#[test]
+fn extraction_result_retention_is_explicit_and_survives_reload() -> io::Result<()> {
+    let mut temporary = Staging::new(&std::env::temp_dir(), "workflow-retention-test-")?;
+    let legacy = json!({"id":"extract","name":"Extract","schema_version":1,"revision":1,"mode":"extract","profile_ids":["one"],"origins":["https://example.org"],"steps":[{"origin":"https://example.org","selector":"p::text"}]});
+    let definition: ProductWorkflowDefinition = serde_json::from_value(legacy.clone())?;
+    assert_eq!(serde_json::to_value(&definition)?["retain_results"], false);
+    let mut opted_in = legacy;
+    opted_in["retain_results"] = true.into();
+    let definition: ProductWorkflowDefinition = serde_json::from_value(opted_in)?;
+    let store = ProductStore(temporary.path()?);
+    store.save(&definition)?;
+    let restored = store.load("extract")?;
+    assert_eq!(serde_json::to_value(&restored)?["retain_results"], true);
+    let run = store.begin(&restored, numera_core::native_entry::now()?)?;
+    assert_eq!(serde_json::to_value(&run)?["retain_results"], true);
+    assert_eq!(
+        serde_json::to_value(store.runs()?)?[0]["retain_results"],
+        true
+    );
+    temporary.cleanup()
+}
+
+#[test]
+fn parser_runtime_provenance_requires_the_complete_locked_dependency_set()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut report: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/scrapling-install-report.json"))?;
+    let wheel = std::env::temp_dir().join(WHEEL);
+    let local = reqwest::Url::from_file_path(&wheel).map_err(|_| "Fixture wheel path invalid")?;
+    let mut packages = serde_json::Map::new();
+    let mut source = None;
+    for item in report["install"]
+        .as_array_mut()
+        .ok_or("Install rows missing")?
+    {
+        let name = item["metadata"]["name"]
+            .as_str()
+            .ok_or("Package name missing")?
+            .replace('_', "-");
+        packages.insert(name.clone(), item["metadata"]["version"].clone());
+        if name == "scrapling" {
+            source = item["download_info"]["url"].as_str().map(str::to_owned);
+            item["download_info"]["url"] = local.as_str().into();
+        }
+    }
+    packages.insert("pip".into(), report["pip_version"].clone());
+    let inspection = json!({"python":{
+        "version":report["environment"]["python_full_version"],
+        "implementation":report["environment"]["implementation_name"],
+        "system":report["environment"]["platform_system"],
+        "machine":report["environment"]["platform_machine"],
+        "cache_tag":"cpython-312", "executable_sha256":"a".repeat(64)
+    }, "packages":packages});
+    let source = source.ok_or("Scrapling source URL missing")?;
+    let validated = provenance(
+        &serde_json::to_vec(&report)?,
+        &serde_json::to_vec(&inspection)?,
+        &wheel,
+        &source,
+    )?;
+    assert_eq!(
+        validated["dependencies"]
+            .as_array()
+            .ok_or("Provenance dependencies missing")?
+            .len(),
+        8
+    );
+    assert_eq!(
+        validated["python"]["version"],
+        report["environment"]["python_full_version"]
+    );
+    assert_eq!(
+        validated["requirements_sha256"].as_str().map(str::len),
+        Some(64)
+    );
+    for damage in [
+        "missing",
+        "extra",
+        "version",
+        "hash",
+        "origin",
+        "reselected-scrapling",
+        "installed-version",
+        "missing-installed",
+        "unexpected-installed",
+        "python-version",
+        "python-hash",
+    ] {
+        let mut changed = report.clone();
+        let mut installed = inspection.clone();
+        match damage {
+            "missing" => {
+                changed["install"]
+                    .as_array_mut()
+                    .ok_or("Install rows missing")?
+                    .pop();
+            }
+            "extra" => {
+                let item = changed["install"][0].clone();
+                changed["install"]
+                    .as_array_mut()
+                    .ok_or("Install rows missing")?
+                    .push(item);
+            }
+            "version" => changed["install"][1]["metadata"]["version"] = "0.0.0".into(),
+            "hash" => {
+                changed["install"][1]["download_info"]["archive_info"]["hashes"]["sha256"] =
+                    "0".repeat(64).into()
+            }
+            "origin" => {
+                changed["install"][1]["download_info"]["url"] =
+                    "https://example.invalid/cssselect.whl".into()
+            }
+            "reselected-scrapling" => {
+                let item = changed["install"]
+                    .as_array_mut()
+                    .ok_or("Install rows missing")?
+                    .iter_mut()
+                    .find(|item| item["metadata"]["name"] == "scrapling")
+                    .ok_or("Scrapling report missing")?;
+                item["download_info"]["url"] = source.clone().into();
+            }
+            "installed-version" => installed["packages"]["cssselect"] = "0.0.0".into(),
+            "missing-installed" => {
+                installed["packages"]
+                    .as_object_mut()
+                    .ok_or("Installed package map missing")?
+                    .remove("cssselect");
+            }
+            "unexpected-installed" => installed["packages"]["unreviewed-package"] = "1.0".into(),
+            "python-version" => installed["python"]["version"] = "3.10.0".into(),
+            "python-hash" => installed["python"]["executable_sha256"] = "unknown".into(),
+            _ => unreachable!(),
+        }
+        assert!(
+            provenance(
+                &serde_json::to_vec(&changed)?,
+                &serde_json::to_vec(&installed)?,
+                &wheel,
+                &source
+            )
+            .is_err(),
+            "Accepted {damage} runtime provenance"
+        );
+    }
+    let requirements = install_requirements()?;
+    assert!(requirements.contains(&format!("./{WHEEL} \\")));
+    assert!(!requirements.contains("scrapling=="));
+    assert!(requirements.contains(&format!("--hash=sha256:{SHA256}")));
+    assert!(!requirements.contains("[fetchers]"));
+    Ok(())
+}
+
+#[test]
+fn legacy_parser_generations_report_unrecorded_provenance_without_losing_ownership()
+-> io::Result<()> {
+    let mut temporary = Staging::new(&std::env::temp_dir(), "scrapling-legacy-provenance-")?;
+    let root = temporary.path()?;
+    let mut manifest = ScraplingManifest::default();
+    manifest.active_version = Some(VERSION.into());
+    manifest.installed_version = Some(VERSION.into());
+    manifest.runtimes.push(RuntimeEntry {
+        version: VERSION.into(),
+        generation: "legacy".into(),
+    });
+    set_generations(&mut manifest, "legacy", None);
+    save(root, &manifest)?;
+    let before = runtime(root, &manifest, "legacy")?;
+    let status = status(root)?;
+    assert_eq!(status["runtimes"][0]["provenance"]["state"], "unrecorded");
+    let reloaded = read(root)?;
+    assert_eq!(active_generation(&reloaded), Some("legacy"));
+    assert_eq!(
+        runtime(root, &reloaded, "legacy")?.python(),
+        before.python()
+    );
+    assert!(
+        !directory(root)
+            .join("legacy/numera-runtime-provenance.json")
+            .exists()
+    );
+    temporary.cleanup()
+}

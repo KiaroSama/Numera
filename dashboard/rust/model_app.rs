@@ -7,6 +7,14 @@ pub struct Toast {
     pub error: bool,
     pub expires: f64,
 }
+
+#[derive(Clone, Debug)]
+pub struct ScraplingExtraction {
+    pub job_id: String,
+    pub cancel_pending: bool,
+    pub cancel_requested: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct App {
     pub mode: String,
@@ -49,6 +57,7 @@ pub struct App {
     pub fleet_stop_failures: Vec<(String, String)>,
     pub scrapling: Result<Value, String>,
     pub scrapling_preview: Result<Value, String>,
+    pub scrapling_extraction: Option<ScraplingExtraction>,
     pub core_v2: Result<Value, String>,
     pub workflow_defs: Result<Value, String>,
     pub workflow_runs: Result<Value, String>,
@@ -115,6 +124,7 @@ impl Default for App {
             fleet_stop_failures: vec![],
             scrapling: Ok(Value::Null),
             scrapling_preview: Ok(Value::Null),
+            scrapling_extraction: None,
             core_v2: Ok(Value::Null),
             workflow_defs: Ok(Value::Null),
             workflow_runs: Ok(Value::Null),

@@ -81,6 +81,11 @@ async fn run(
             Ok(definition) => {
                 let ids = definition.profiles(&input.profile_ids)?;
                 if input.background {
+                    if !definition.retain_results {
+                        return Err(crate::browser::automation::invalid(
+                            "Background extraction requires retain_results=true; enable selected-result retention or run in the foreground",
+                        ).into());
+                    }
                     static SLOTS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> =
                         std::sync::OnceLock::new();
                     let permit =

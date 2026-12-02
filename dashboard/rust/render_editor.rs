@@ -139,7 +139,7 @@ pub fn editor_view(a: &App, ed: &Editor) -> String {
         }
         "fingerprint" => {
             if owns_identity(s(p, "engine")) {
-                o.push_str(&hint("Camoufox generates its own Firefox fingerprint and is given only the OS, the language and the proxy below. The rest of this tab is stored and takes effect on a Chromium engine."));
+                o.push_str(&hint("Camoufox builds its own Firefox fingerprint from a persisted seed, with this profile's OS, language and proxy. Other fingerprint settings in this tab are stored for Chromium and are not applied by Camoufox."));
             }
             o.push_str(&section("Operating system & browser"));
             o.push_str(&row(seg(

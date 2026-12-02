@@ -59,6 +59,7 @@ pub(super) fn integrations(a: &App) -> String {
                     && !s(status, "active_version").is_empty();
                 let latest = s(status, "latest_upstream_version");
                 let updates_allowed = enabled
+                    && status["progress"] == "available"
                     && !latest.is_empty()
                     && latest != s(status, "active_version")
                     && !list(&status["blocked_candidates"])
@@ -128,6 +129,22 @@ pub(super) fn integrations(a: &App) -> String {
                     _ => {}
                 }
             }
+        }
+        if let Some(job) = &a.scrapling_extraction {
+            let message = if job.cancel_requested {
+                "Cancellation requested; waiting for extraction settlement."
+            } else if job.cancel_pending {
+                "Requesting extraction cancellation…"
+            } else {
+                "Extraction is running."
+            };
+            let _ = write!(out, "<p role=\"status\">{message}</p>");
+            out.push_str(&action(
+                "scrapling-extract-cancel",
+                &job.job_id,
+                "Cancel extraction",
+                job.cancel_pending || job.cancel_requested,
+            ));
         }
         out.push_str(&action("scrapling-refresh", "", "Refresh status", a.busy));
     }
@@ -223,6 +240,78 @@ fn outcome(row: &Value) -> String {
     )
 }
 
+fn profile_results(out: &mut String, run: &Value) {
+    let Some(profiles) = run["per_profile_results"].as_array() else {
+        return;
+    };
+    if profiles.is_empty() {
+        return;
+    }
+    out.push_str("<details><summary>Profile and step results</summary><ul>");
+    for profile in profiles.iter().take(4) {
+        let _ = write!(
+            out,
+            "<li><strong>{}</strong> {}",
+            escape(s(profile, "profile_id")),
+            outcome(profile)
+        );
+        if let Some(steps) = profile["steps"].as_array() {
+            out.push_str("<ul>");
+            for step in steps.iter().take(16) {
+                let status = match s(step, "status") {
+                    "succeeded" => "Succeeded",
+                    "invalid_selector" => "Invalid selector",
+                    "unavailable" => "Unavailable",
+                    "failed" => "Failed",
+                    "cancelled" => "Cancelled",
+                    _ => "Outcome unknown",
+                };
+                let _ = write!(
+                    out,
+                    "<li>Step {}: {} — {status}; {} matches{}.</li>",
+                    number(step, "step"),
+                    outcome(step),
+                    number(step, "matches"),
+                    if step["truncated"] == true {
+                        "; Truncated"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            if steps.len() > 16 {
+                out.push_str("<li>Only the first 16 step results are shown.</li>");
+            }
+            out.push_str("</ul>");
+        }
+        out.push_str("</li>");
+    }
+    if profiles.len() > 4 {
+        out.push_str("<li>Only the first 4 profile results are shown.</li>");
+    }
+    out.push_str("</ul></details>");
+}
+
+fn artifacts(out: &mut String, a: &App, run: &Value) {
+    match workflow_artifact_json(run) {
+        Ok(Some(encoded)) => {
+            let _ = write!(
+                out,
+                r#"<details class="ps-workflow-artifacts"><summary>Extracted results</summary><pre class="ps-code">{}</pre>{}</details>"#,
+                escape(&encoded),
+                action(
+                    "workflow-export",
+                    s(run, "run_id"),
+                    "Export results as JSON",
+                    a.busy
+                )
+            );
+        }
+        Err(message) => error(out, message),
+        Ok(None) => {}
+    }
+}
+
 pub(super) fn workflows(a: &App) -> String {
     let mut out = String::from(r#"<div class="ps-scroll">"#);
     out.push_str(&head(
@@ -248,12 +337,16 @@ pub(super) fn workflows(a: &App) -> String {
             for def in list(definitions) {
                 let id = s(&def, "id");
                 let label = s(&def, "name");
+                let background = def["mode"] != "extract" || def["retain_results"] == true;
                 let _ = write!(
                     out,
                     "<li>{} {}</li>",
                     escape(if label.is_empty() { id } else { label }),
-                    action("workflow-run", id, "Run", a.busy)
+                    action("workflow-run", id, "Run", a.busy || !background)
                 );
+                if !background {
+                    out.push_str("<li>This workflow does not retain results. Run it in the foreground through the CLI, or save a revision with result retention to run it here.</li>");
+                }
             }
             out.push_str("</ul>");
         }
@@ -270,11 +363,18 @@ pub(super) fn workflows(a: &App) -> String {
     ));
     out.push_str(&profile_picker(a, "workflow_profile", false));
     out.push_str(&fields(a, "workflow_origin", "workflow_selector"));
+    let retain = a.parity_form["workflow_retain_results"] == true;
+    let _ = write!(
+        out,
+        r#"<label class="ps-hcheck"><input type="checkbox" data-action="workflow-retain" {} {}> Retain extracted results in run history</label><p>Background runs keep the selected extracted results so you can review and export them later. Raw page HTML is never retained. Enable retention before saving this workflow.</p>"#,
+        if retain { "checked" } else { "" },
+        if a.busy { "disabled" } else { "" }
+    );
     out.push_str(&action(
         "workflow-save",
         "",
         "Save workflow",
-        a.busy || a.profiles.is_empty(),
+        a.busy || a.profiles.is_empty() || !retain,
     ));
     out.push_str(
         r#"</section><section class="ps-set-card ps-parity"><h3 class="ps-set-h">Run history</h3>"#,
@@ -291,6 +391,8 @@ pub(super) fn workflows(a: &App) -> String {
             r#"<p role="status">Latest workflow result: {}</p>"#,
             outcome(&a.workflow_result)
         );
+        profile_results(&mut out, &a.workflow_result);
+        artifacts(&mut out, a, &a.workflow_result);
     }
     match &a.workflow_runs {
         Ok(runs) if runs.is_null() => out.push_str(r#"<p role="status">Loading run history…</p>"#),
@@ -312,6 +414,11 @@ pub(super) fn workflows(a: &App) -> String {
                 {
                     out.push_str(&action("workflow-cancel", id, "Cancel", a.busy));
                 }
+                if run["cancelled"] == true && run["outcome"].is_null() {
+                    out.push_str("<span role=\"status\">Cancellation requested; waiting for settlement.</span>");
+                }
+                profile_results(&mut out, &run);
+                artifacts(&mut out, a, &run);
                 out.push_str("</li>");
             }
             out.push_str("</ul>");
@@ -401,6 +508,10 @@ pub(super) fn profile_metadata(a: &App, ed: &Editor) -> String {
                 }
                 Some(Ok(record)) => {
                     out.push_str("<p>Persisted Camoufox identity</p>");
+                    if record["migration_status"] == "requires_migration" {
+                        out.push_str("<p role=\"alert\">Identity migration required</p>");
+                        error(&mut out, s(record, "migration_reason"));
+                    }
                     metadata(
                         &mut out,
                         record,

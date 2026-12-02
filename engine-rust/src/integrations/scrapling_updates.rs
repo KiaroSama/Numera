@@ -1,4 +1,7 @@
 //! Independent Scrapling runtime installation and atomic activation.
+#[path = "scrapling_provenance.rs"]
+mod provenance;
+
 use super::{
     scrapling,
     worker_protocol::{ExtractStatus, ParserRequest, SCHEMA_VERSION},
@@ -120,6 +123,15 @@ fn disabled() -> bool {
 
 pub(crate) fn status(root: &Path) -> io::Result<Value> {
     let mut result = serde_json::to_value(read(root)?)?;
+    if let Some(runtimes) = result["runtimes"].as_array_mut() {
+        for runtime in runtimes {
+            runtime["provenance"] = runtime["generation"]
+                .as_str()
+                .filter(|generation| crate::storage::paths::safe_id(generation).is_ok())
+                .map(|generation| provenance::status(&directory(root).join(generation)))
+                .unwrap_or_else(|| json!({"state":"invalid"}));
+        }
+    }
     if result["progress"] == "installing" && lock(root)?.acquire(Duration::ZERO).is_ok() {
         result["progress"] = "interrupted".into();
     }
@@ -442,6 +454,9 @@ fn install(
         ));
     }
     fs::write(&wheel, bytes)?;
+    let requirements = input.join("requirements.txt");
+    fs::write(&requirements, provenance::install_requirements()?)?;
+    let install_report = input.join("install-report.json");
     // Venv launchers contain the absolute creation path; only the manifest is moved atomically.
     let candidate = Staging::new(&directory, "runtime-0.5.1-")?;
     let path = candidate.path()?;
@@ -466,12 +481,43 @@ fn install(
             .arg("--no-input")
             .arg("--no-cache-dir")
             .arg("install")
+            .arg("--quiet")
             .arg("--only-binary=:all:")
+            .arg("--require-hashes")
+            .arg("--no-deps")
             .arg("--index-url")
             .arg("https://pypi.org/simple/")
-            .arg(&wheel)
+            .arg("--report")
+            .arg(&install_report)
+            .arg("--requirement")
+            .arg(&requirements)
             .current_dir(input),
         &mut cancelled,
+    )?;
+    run(
+        scrapling::python(&executable)
+            .args([
+                "-m",
+                "pip",
+                "--isolated",
+                "--disable-pip-version-check",
+                "check",
+            ])
+            .current_dir(input),
+        &mut cancelled,
+    )?;
+    let inspection = run_output(
+        scrapling::python(&executable)
+            .arg("-c")
+            .arg(provenance::INSPECT)
+            .current_dir(input),
+        &mut cancelled,
+    )?;
+    let provenance = provenance::validate(
+        &provenance::read_bounded(&install_report, provenance::MAX_REPORT)?,
+        &inspection,
+        &wheel.canonicalize()?,
+        url.as_str(),
     )?;
     let file_name = path
         .file_name()
@@ -509,6 +555,10 @@ fn install(
             "Scrapling health extraction failed",
         ));
     }
+    atomic::write_json(
+        &path.join(provenance::MANIFEST),
+        &serde_json::to_value(provenance)?,
+    )?;
     scratch.cleanup()?;
     candidate.keep();
     Ok(RuntimeEntry {
@@ -518,6 +568,10 @@ fn install(
 }
 
 fn run(command: &mut Command, cancelled: impl FnMut() -> bool) -> io::Result<()> {
+    run_output(command, cancelled).map(|_| ())
+}
+
+fn run_output(command: &mut Command, cancelled: impl FnMut() -> bool) -> io::Result<Vec<u8>> {
     let output = capture::run_controlled(
         command,
         scrapling::limits(Duration::from_secs(80), 64 * 1024),
@@ -527,7 +581,7 @@ fn run(command: &mut Command, cancelled: impl FnMut() -> bool) -> io::Result<()>
     if output.exit != 0 {
         return Err(io::Error::other("Scrapling installation process failed"));
     }
-    Ok(())
+    Ok(output.stdout)
 }
 
 fn fetch(url: &str, limit: usize) -> io::Result<Vec<u8>> {
@@ -569,6 +623,26 @@ pub mod testing {
     pub const VERSION: &str = super::VERSION;
     pub const WHEEL: &str = super::WHEEL;
     pub const SHA256: &str = super::SHA256;
+
+    pub fn install_requirements() -> io::Result<String> {
+        provenance::install_requirements()
+    }
+
+    pub fn provenance(
+        report: &[u8],
+        inspection: &[u8],
+        wheel: &Path,
+        source: &str,
+    ) -> io::Result<Value> {
+        serde_json::to_value(super::provenance::validate(
+            report, inspection, wheel, source,
+        )?)
+        .map_err(io::Error::other)
+    }
+
+    pub fn status(root: &Path) -> io::Result<Value> {
+        super::status(root)
+    }
 
     pub struct PinnedRuntime(super::Runtime);
 

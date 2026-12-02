@@ -46,13 +46,13 @@ jobs:
         run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 600 --idle 120 -- cargo clippy --manifest-path dashboard/Cargo.toml --locked --all-targets --target wasm32-unknown-unknown -- -D warnings
       - name: Require all 71 native dashboard source cases
         run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 71 build/dashboard-native.log -- cargo test --manifest-path dashboard/Cargo.toml --locked --test regression -- --test-threads=2 --color=never
-      - name: Require all 22 supplemental native dashboard cases
+      - name: Require all 27 supplemental native dashboard cases
         run: |
           cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 5 build/dashboard-native-library.log -- cargo test --manifest-path dashboard/Cargo.toml --locked --lib -- --test-threads=2 --color=never
           cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 2 build/dashboard-native-api.log -- cargo test --manifest-path dashboard/Cargo.toml --locked --test api_contract_regressions -- --test-threads=2 --color=never
           cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 6 build/dashboard-native-release.log -- cargo test --manifest-path dashboard/Cargo.toml --locked --test release_dashboard -- --test-threads=2 --color=never
           cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 6 build/dashboard-native-parity.log -- cargo test --manifest-path dashboard/Cargo.toml --locked --test ui_parity -- --test-threads=2 --color=never
-          cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 3 build/dashboard-native-parity-views.log -- cargo test --manifest-path dashboard/Cargo.toml --locked --test parity_views -- --test-threads=2 --color=never
+          cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 8 build/dashboard-native-parity-views.log -- cargo test --manifest-path dashboard/Cargo.toml --locked --test parity_views -- --test-threads=2 --color=never
       - name: Select the hosted native WebDriver
         run: |
           set -euo pipefail
@@ -60,12 +60,12 @@ jobs:
           if [ -z "$driver" ] && [ -n "${CHROMEWEBDRIVER:-}" ]; then driver="$CHROMEWEBDRIVER/chromedriver"; fi
           test -x "$driver"
           echo "CHROMEDRIVER=$driver" >> "$GITHUB_ENV"
-      - name: Require all 148 actual Chromium WASM source and regression cases
+      - name: Require all 151 actual Chromium WASM source and regression cases
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
           WASM_BINDGEN_TEST_WEBDRIVER_JSON: dashboard/tests/webdriver.json
           WASM_BINDGEN_TEST_TIMEOUT: "180"
-        run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-wasm-tests 148 build/dashboard-wasm.log -- cargo test --manifest-path dashboard/Cargo.toml --locked --color=never --lib --target wasm32-unknown-unknown
+        run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-wasm-tests 151 build/dashboard-wasm.log -- cargo test --manifest-path dashboard/Cargo.toml --locked --color=never --lib --target wasm32-unknown-unknown
       - name: Build and bind the dashboard to this exact source
         run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 600 --idle 120 -- cargo run --manifest-path dashboard/Cargo.toml --locked --bin dashboard-build
       - name: Preserve exact source dashboard and test evidence

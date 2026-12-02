@@ -60,6 +60,7 @@ fn schema(command: &Command, tool: &str) -> Value {
                 "mode":{"type":"string","enum":["qa","extract"],"default":"qa"},
                 "schema_version":{"type":"integer","const":1},
                 "revision":{"type":"integer","minimum":1},
+                "retain_results":{"type":"boolean","default":false,"description":"Retain bounded selected extraction results in run history; required for background HTTP runs. Raw HTML is never stored."},
                 "profile_ids":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4,"uniqueItems":true},
                 "origins":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16},
                 "steps":{"type":"array","minItems":1,"maxItems":16,"items":{"oneOf":[

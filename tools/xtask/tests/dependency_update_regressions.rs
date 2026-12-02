@@ -105,3 +105,46 @@ fn dependency_contract_refuses_missing_disabled_or_ambiguous_composite_entries()
     }
     Ok(())
 }
+
+#[test]
+fn parser_lock_updates_remain_unique_enabled_and_scheduled() -> ci::Result<()> {
+    let configuration = configuration()?;
+    workflow::dependency_updates(&configuration)?;
+    let directory = "/engine-rust/requirements/scrapling-parser";
+    for damage in ["missing", "duplicate", "unknown", "unscheduled", "disabled"] {
+        let mut changed = configuration.clone();
+        let updates = changed["updates"]
+            .as_array_mut()
+            .ok_or("Update list missing")?;
+        let index = updates
+            .iter()
+            .position(|row| row["package-ecosystem"] == "pip" && row["directory"] == directory)
+            .ok_or("The optional parser dependency lock lacks update coverage")?;
+        match damage {
+            "missing" => {
+                updates.remove(index);
+            }
+            "duplicate" => updates.push(updates[index].clone()),
+            "unknown" => updates[index]["directory"] = json!("/unreviewed-python"),
+            "unscheduled" => updates[index]["schedule"] = json!({}),
+            "disabled" => updates[index]["open-pull-requests-limit"] = json!(0),
+            _ => unreachable!(),
+        }
+        assert!(
+            workflow::dependency_updates(&changed).is_err(),
+            "Accepted {damage} parser lock update coverage"
+        );
+    }
+    for interval in ["daily", "weekly"] {
+        let mut changed = configuration.clone();
+        let row = changed["updates"]
+            .as_array_mut()
+            .ok_or("Update list missing")?
+            .iter_mut()
+            .find(|row| row["package-ecosystem"] == "pip")
+            .ok_or("Parser update row missing")?;
+        row["schedule"]["interval"] = json!(interval);
+        workflow::dependency_updates(&changed)?;
+    }
+    Ok(())
+}

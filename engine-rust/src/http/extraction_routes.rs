@@ -11,13 +11,17 @@ use axum::{
     routing::{get, post, put},
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub(super) fn routes(state: Arc<Profiles>) -> Router {
     Router::new()
         .route("/api/integrations/scrapling/status", get(status))
         .route("/api/integrations/scrapling/extract", post(extract))
+        .route(
+            "/api/integrations/scrapling/extractions/{job_id}/cancel",
+            post(cancel),
+        )
         .route("/api/integrations/scrapling/updates/check", post(check))
         .route("/api/integrations/scrapling/updates/apply", post(apply))
         .route("/api/integrations/scrapling/updates/config", put(config))
@@ -49,6 +53,17 @@ async fn extract(
 }
 async fn check(State(state): State<Arc<Profiles>>) -> Response {
     blocking(move || Ok(scrapling_updates::check(&state.root)?)).await
+}
+async fn cancel(State(state): State<Arc<Profiles>>, Path(job_id): Path<String>) -> Response {
+    // Cancellation must remain reachable while extraction admission slots are occupied.
+    match crate::integrations::extraction_control::cancel(&state.root, &job_id) {
+        Ok(()) => (
+            StatusCode::ACCEPTED,
+            Json(json!({"job_id":job_id,"cancel_requested":true})),
+        )
+            .into_response(),
+        Err(error) => result(Err(error.into())),
+    }
 }
 async fn apply(State(state): State<Arc<Profiles>>) -> Response {
     blocking(move || Ok(scrapling_updates::apply(&state.root, || false)?)).await

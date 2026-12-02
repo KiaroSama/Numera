@@ -212,6 +212,15 @@ pub(super) fn run(
                     i32::from(value["checked"] != true || value["state"] == "incompatible")
                 }
                 (Some("update"), _, Some("apply")) => i32::from(value["ok"] != true),
+                (Some("scrapling"), _, Some("apply"))
+                    if text("scrapling_command") == Some("update") =>
+                {
+                    if value["progress"] == "cancelled" {
+                        130
+                    } else {
+                        i32::from(value["progress"] != "current" || value["available"] != true)
+                    }
+                }
                 (Some("scrapling"), _, _) if text("scrapling_command") == Some("extract") => {
                     match value["status"].as_str() {
                         Some("succeeded") => 0,

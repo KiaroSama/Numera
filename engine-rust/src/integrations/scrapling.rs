@@ -31,6 +31,8 @@ pub(crate) fn extract(
         Some(id) => id,
         None => super::id()?,
     };
+    let control = super::extraction_control::start(root, &job_id)?;
+    let mut cancelled = || cancelled() || control.cancelled();
     let mut result = ExtractResult {
         schema_version: SCHEMA_VERSION,
         job_id,

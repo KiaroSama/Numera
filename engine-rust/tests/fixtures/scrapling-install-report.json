@@ -1,0 +1,132 @@
+{
+  "version": "1",
+  "pip_version": "26.2.2",
+  "environment": {
+    "python_full_version": "3.12.16",
+    "implementation_name": "cpython",
+    "platform_system": "Linux",
+    "platform_machine": "x86_64"
+  },
+  "install": [
+    {
+      "metadata": {
+        "name": "scrapling",
+        "version": "0.5.1"
+      },
+      "download_info": {
+        "url": "https://files.pythonhosted.org/packages/df/85/c1f45d4945606328ca3a2322c349618cfe39d0d99e3261ede8632314a09e/scrapling-0.5.1-py3-none-any.whl",
+        "archive_info": {
+          "hashes": {
+            "sha256": "c9eb0ef22a05e00e19827a179544fea2bc91b663585f637d428453d3b00ceb17"
+          },
+          "hash": "sha256=c9eb0ef22a05e00e19827a179544fea2bc91b663585f637d428453d3b00ceb17"
+        }
+      }
+    },
+    {
+      "metadata": {
+        "name": "cssselect",
+        "version": "1.6.0"
+      },
+      "download_info": {
+        "url": "https://files.pythonhosted.org/packages/08/ae/f24b3aac56ba91a29c9d3a31c07a9ad4e9eb500e5d212742bb6d348edaef/cssselect-1.6.0-py3-none-any.whl",
+        "archive_info": {
+          "hashes": {
+            "sha256": "6df6eab9b264c0f2092a6e386b33610e1684a25e27925ecebe25e3d97cbf3525"
+          },
+          "hash": "sha256=6df6eab9b264c0f2092a6e386b33610e1684a25e27925ecebe25e3d97cbf3525"
+        }
+      }
+    },
+    {
+      "metadata": {
+        "name": "lxml",
+        "version": "6.2.1"
+      },
+      "download_info": {
+        "url": "https://files.pythonhosted.org/packages/34/63/2a5d801dd93a07a04e68fa90dd6ea666c4137607600bc2f4cd341f6be1d0/lxml-6.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl",
+        "archive_info": {
+          "hashes": {
+            "sha256": "0871dd64bfd2e230a8ed6d05edcd94add024f8449f973a19dfec53708917ffc8"
+          },
+          "hash": "sha256=0871dd64bfd2e230a8ed6d05edcd94add024f8449f973a19dfec53708917ffc8"
+        }
+      }
+    },
+    {
+      "metadata": {
+        "name": "orjson",
+        "version": "3.13.0"
+      },
+      "download_info": {
+        "url": "https://files.pythonhosted.org/packages/ea/8c/bb07c368abbf4021c4cd01c12edb526e00090f7f750ff1b88da6e6b6c7a6/orjson-3.13.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "archive_info": {
+          "hashes": {
+            "sha256": "bceadfd314bd238f584fc229a4bbaf0e573597e7a026dec5429fbf29fd66c641"
+          },
+          "hash": "sha256=bceadfd314bd238f584fc229a4bbaf0e573597e7a026dec5429fbf29fd66c641"
+        }
+      }
+    },
+    {
+      "metadata": {
+        "name": "tld",
+        "version": "0.13.2"
+      },
+      "download_info": {
+        "url": "https://files.pythonhosted.org/packages/9e/90/39a85a4b63c84213e78b3c17d22e1bf45328acf8ebb33ef93be30d0a3911/tld-0.13.2-py2.py3-none-any.whl",
+        "archive_info": {
+          "hashes": {
+            "sha256": "9b8fdbdb880e7ba65b216a4937f2c94c49a7226723783d5838fc958ac76f4e0c"
+          },
+          "hash": "sha256=9b8fdbdb880e7ba65b216a4937f2c94c49a7226723783d5838fc958ac76f4e0c"
+        }
+      }
+    },
+    {
+      "metadata": {
+        "name": "w3lib",
+        "version": "2.6.0"
+      },
+      "download_info": {
+        "url": "https://files.pythonhosted.org/packages/aa/51/c3a48500fd4f211126b09d07850df33874455c432b7e8e5e0cfef8fcf7ba/w3lib-2.6.0-py3-none-any.whl",
+        "archive_info": {
+          "hashes": {
+            "sha256": "e62ce6b7f845b5e8588223d44e64990673a0fefd6815d6b3f2e6d39bf9ef308c"
+          },
+          "hash": "sha256=e62ce6b7f845b5e8588223d44e64990673a0fefd6815d6b3f2e6d39bf9ef308c"
+        }
+      }
+    },
+    {
+      "metadata": {
+        "name": "frostwork",
+        "version": "0.2.2"
+      },
+      "download_info": {
+        "url": "https://files.pythonhosted.org/packages/2e/ef/22e65db35051e6344c53fdbdc09d853e4d643677da2ab5cb1966e91d3e35/frostwork-0.2.2-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "archive_info": {
+          "hashes": {
+            "sha256": "f989422f0e14872dd58081d431d588f55fecf0f0e7faa77a619eb844404bd994"
+          },
+          "hash": "sha256=f989422f0e14872dd58081d431d588f55fecf0f0e7faa77a619eb844404bd994"
+        }
+      }
+    },
+    {
+      "metadata": {
+        "name": "typing_extensions",
+        "version": "4.16.0"
+      },
+      "download_info": {
+        "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+        "archive_info": {
+          "hashes": {
+            "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+          },
+          "hash": "sha256=481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+        }
+      }
+    }
+  ]
+}

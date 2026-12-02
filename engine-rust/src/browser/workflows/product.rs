@@ -1,4 +1,5 @@
-//! Persist authorized extraction definitions and run history without retaining page data.
+//! Persist authorized extraction definitions and explicitly retained selected results.
+//! Raw page HTML never enters workflow history.
 use super::{BUDGET, MAX_DOCUMENT, MAX_STEPS, WorkflowOutcome, profile_ids, workflow_id};
 use crate::{
     browser::automation::{Automation, invalid},
@@ -18,6 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "product_results.rs"]
+mod results;
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -32,6 +36,8 @@ pub struct ProductWorkflowDefinition {
     pub schema_version: u8,
     pub revision: u64,
     pub mode: Mode,
+    #[serde(default)]
+    pub retain_results: bool,
     pub profile_ids: Vec<String>,
     pub origins: Vec<String>,
     pub steps: Vec<ProductStep>,
@@ -57,6 +63,8 @@ pub struct ProductWorkflowRun {
     pub workflow_id: String,
     pub workflow_revision: u64,
     pub mode: Mode,
+    #[serde(default)]
+    pub retain_results: bool,
     pub status: RunStatus,
     pub outcome: Option<WorkflowOutcome>,
     pub started_at: f64,
@@ -80,6 +88,8 @@ pub struct ProductStepResult {
     pub status: ExtractStatus,
     pub matches: usize,
     pub truncated: bool,
+    #[serde(default)]
+    pub artifact_index: Option<usize>,
 }
 
 pub struct ProductStore<'a>(pub &'a Path);
@@ -152,6 +162,7 @@ impl ProductStore<'_> {
             workflow_id: definition.id.clone(),
             workflow_revision: definition.revision,
             mode: Mode::Extract,
+            retain_results: definition.retain_results,
             status: RunStatus::Running,
             outcome: None,
             started_at: now,
@@ -255,12 +266,14 @@ impl ProductStore<'_> {
                             let input: ExtractRequest = serde_json::from_value(json!({"profile_id":profile,"origin":step.origin,"selector":step.selector,"deadline_ms":deadline_ms})).map_err(io::Error::other)?;
                             scrapling::extract(self.0, browser, input, &mut cancelled)
                         };
-                        let (status, matches, truncated) = match extracted {
-                            Ok(extracted) => (
-                                extracted.status,
-                                extracted.rows.iter().map(Vec::len).sum(),
-                                extracted.truncated,
-                            ),
+                        let (status, matches, truncated, artifact_index) = match extracted {
+                            Ok(extracted) => {
+                                let status = extracted.status;
+                                let matches = extracted.rows.iter().map(Vec::len).sum();
+                                let (artifact_index, truncated) =
+                                    results::append(&mut run, profile, index + 1, step, extracted)?;
+                                (status, matches, truncated, artifact_index)
+                            }
                             Err(RepoError::Io(error)) => (
                                 match WorkflowOutcome::io(&error) {
                                     WorkflowOutcome::Cancelled => ExtractStatus::Cancelled,
@@ -271,8 +284,9 @@ impl ProductStore<'_> {
                                 },
                                 0,
                                 false,
+                                None,
                             ),
-                            Err(_) => (ExtractStatus::Failed, 0, false),
+                            Err(_) => (ExtractStatus::Failed, 0, false, None),
                         };
                         let outcome = match status {
                             ExtractStatus::Succeeded => WorkflowOutcome::Succeeded,
@@ -286,6 +300,7 @@ impl ProductStore<'_> {
                             status,
                             matches,
                             truncated,
+                            artifact_index,
                         });
                         if outcome != WorkflowOutcome::Succeeded {
                             break;
@@ -296,6 +311,16 @@ impl ProductStore<'_> {
                 }
             }
             run.per_profile_results.push(row);
+            // Preserve settled profile results before admitting another profile. A
+            // concurrent cancellation remains authoritative at every checkpoint.
+            let lock = DataLock::for_file(&path)?;
+            let _guard = lock.acquire(Duration::from_secs(2))?;
+            let saved: ProductWorkflowRun = read(&path)?;
+            if saved.status == RunStatus::Completed {
+                return Ok(saved);
+            }
+            run.cancelled |= saved.cancelled;
+            results::persist(&path, &run)?;
         }
         let finished = crate::native_entry::now()?;
         let lock = DataLock::for_file(&path)?;
@@ -317,7 +342,7 @@ impl ProductStore<'_> {
         run.outcome = Some(outcome);
         run.status = RunStatus::Completed;
         run.finished_at = Some(finished);
-        write(&path, &run)?;
+        results::persist(&path, &run)?;
         Ok(run)
     }
 }

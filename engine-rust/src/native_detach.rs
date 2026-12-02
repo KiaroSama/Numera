@@ -27,6 +27,22 @@ fn start(
     root: &Path,
     cancelled: impl FnMut() -> bool,
 ) -> Result<Value, SpawnFailure> {
+    if args.get("command").and_then(Value::as_str) == Some("workflow")
+        && args.get("workflow_command").and_then(Value::as_str) == Some("run")
+        && let Some(id) = args.get("id").and_then(Value::as_str)
+    {
+        match crate::browser::workflows::product::ProductStore(root).load(id) {
+            Ok(definition) if !definition.retain_results => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Detached extraction requires retain_results=true; enable selected-result retention or run in the foreground",
+                ).into());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     let time = crate::native_entry::now()?;
     let profile = args
         .get("ref")
