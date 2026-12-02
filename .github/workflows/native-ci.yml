@@ -121,7 +121,7 @@ jobs:
         shell: bash
         run: |
           suffix=''
-          shell='numera'
+          shell='Numera Browser'
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; shell='Numera Browser.exe'; fi
           for bin in numera-engine numera-browser-runtime; do
             cargo run --manifest-path tools/xtask/Cargo.toml --locked -- verify-binary --executable "engine-rust/target/release/$bin$suffix" --target "${{ matrix.platform }}"

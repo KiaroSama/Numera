@@ -577,11 +577,15 @@ fn build_desktop(
     let (artifact, staged) = match identity.platform.as_str() {
         "windows" => ("Numera Browser.exe", "Numera Browser.exe"),
         "macos" => ("Numera Browser", "numera"),
-        _ => ("numera", "numera"),
+        _ => ("Numera Browser", "Numera Browser"),
     };
     let mut shell = output.join(artifact);
-    if identity.platform == "windows" && !shell.is_file() {
-        shell = output.join("numera.exe");
+    if matches!(identity.platform.as_str(), "windows" | "linux") && !shell.is_file() {
+        shell = output.join(if identity.platform == "windows" {
+            "numera.exe"
+        } else {
+            "numera"
+        });
     }
     inspect(identity, &shell, "desktop")?;
     resources::copy_file(&shell, &stage.join(staged))?;

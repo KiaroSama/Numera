@@ -39,8 +39,10 @@ fn build(root: &std::path::Path, generation: u64, bytes: &[u8]) -> manifest::Bui
         } else {
             "Numera Browser.exe"
         }
-    } else {
+    } else if generation == 1 || cfg!(target_os = "macos") {
         "numera"
+    } else {
+        "Numera Browser"
     };
     fs::create_dir_all(root).expect("Build root");
     fs::write(root.join(shell), bytes).expect("Shell fixture");
@@ -135,10 +137,31 @@ fn signed_windows_arm64_inventory_accepts_explicit_or_legacy_browser_metadata() 
 #[test]
 fn signed_windows_inventory_selects_its_own_shell_for_upgrade_or_rollback() -> io::Result<()> {
     let key = key();
-    for platform in ["windows-x64", "windows-arm64"] {
-        for name in ["numera.exe", "Numera Browser.exe"] {
+    for (platform, names, engine) in [
+        (
+            "windows-x64",
+            ["numera.exe", "Numera Browser.exe"],
+            "engine/numera-engine.exe",
+        ),
+        (
+            "windows-arm64",
+            ["numera.exe", "Numera Browser.exe"],
+            "engine/numera-engine.exe",
+        ),
+        (
+            "linux-x64",
+            ["numera", "Numera Browser"],
+            "engine/numera-engine",
+        ),
+        (
+            "linux-arm64",
+            ["numera", "Numera Browser"],
+            "engine/numera-engine",
+        ),
+    ] {
+        for name in names {
             let mut value = json!({"schema":1,"owner":"KiaroSama","product":manifest::PRODUCT,
-                "version":"0.39.0","source_sha":"a".repeat(40),"generation":2,"platform":platform,
+                "version":"0.40.0","source_sha":"a".repeat(40),"generation":2,"platform":platform,
                 "minimum_protocol":1,"components":{},"files":[file(name, b"shell")]});
             let signed = |value: &serde_json::Value| {
                 let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
@@ -150,7 +173,7 @@ fn signed_windows_inventory_selects_its_own_shell_for_upgrade_or_rollback() -> i
                 )
             };
             assert_eq!(signed(&value)?.shell_name()?, name);
-            value["files"] = json!([file("engine/numera-engine.exe", b"engine")]);
+            value["files"] = json!([file(engine, b"engine")]);
             assert!(signed(&value).is_err());
         }
     }
@@ -247,12 +270,12 @@ fn journaled_activation_and_rollback_preserve_real_format_mutable_data(
     transaction::activate(&mut journal, &old, &next)?;
     assert_eq!(fs::read(root.join("data/profiles/fixture.json"))?, profile);
     assert!(transaction::validate_files(&root, &next).is_ok());
-    if cfg!(windows) {
+    if old.shell_name()? != next.shell_name()? {
         assert!(!root.join(old.shell_name()?).exists());
     }
     transaction::rollback(&mut journal, &old, &next)?;
     assert!(transaction::validate_files(&root, &old).is_ok());
-    if cfg!(windows) {
+    if old.shell_name()? != next.shell_name()? {
         assert!(!root.join(next.shell_name()?).exists());
     }
     assert_eq!(fs::read(root.join("data/profiles/fixture.json"))?, profile);

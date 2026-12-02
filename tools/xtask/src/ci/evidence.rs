@@ -18,10 +18,7 @@ pub fn retain_test_diagnostics(
     Ok((stdout, stderr))
 }
 
-pub fn codeql(pages: &Value, sha: &str) -> Result<u64> {
-    if !canonical_sha(sha) {
-        return fail("CodeQL source SHA is invalid");
-    }
+fn codeql_latest(pages: &Value) -> Result<Option<&Value>> {
     let pages = pages
         .as_array()
         .filter(|pages| !pages.is_empty())
@@ -36,10 +33,36 @@ pub fn codeql(pages: &Value, sha: &str) -> Result<u64> {
             row["name"] == "CodeQL" && row["app"]["slug"] == "github-advanced-security"
         }));
     }
-    let latest = selected
+    Ok(selected
         .into_iter()
-        .max_by_key(|row| row["id"].as_u64().unwrap_or(0))
-        .ok_or("Independent CodeQL verdict is unavailable; signing is blocked")?;
+        .max_by_key(|row| row["id"].as_u64().unwrap_or(0)))
+}
+
+pub fn codeql_settling(pages: &Value, sha: &str) -> bool {
+    canonical_sha(sha)
+        && match codeql_latest(pages) {
+            Ok(None) => true,
+            Ok(Some(check)) => {
+                check["head_sha"] == sha
+                    && check["id"].as_u64().is_some_and(|id| id > 0)
+                    && !matches!(
+                        check["conclusion"].as_str(),
+                        Some("failure" | "cancelled" | "timed_out" | "action_required")
+                    )
+                    && (check["status"] != "completed" || check["conclusion"] == "neutral")
+            }
+            Err(_) => false,
+        }
+}
+
+pub(super) const CODEQL_MISSING: &str =
+    "Independent CodeQL verdict is unavailable; signing is blocked";
+
+pub fn codeql(pages: &Value, sha: &str) -> Result<u64> {
+    if !canonical_sha(sha) {
+        return fail("CodeQL source SHA is invalid");
+    }
+    let latest = codeql_latest(pages)?.ok_or(CODEQL_MISSING)?;
     if latest["head_sha"] != sha
         || latest["status"] != "completed"
         || latest["conclusion"] != "success"

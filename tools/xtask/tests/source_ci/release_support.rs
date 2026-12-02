@@ -20,8 +20,10 @@ pub(super) fn build() -> ci::Result<(Temp, BTreeMap<String, String>, Value)> {
 pub(super) fn engines(tmp: &Temp) -> TestResult {
     for name in if cfg!(windows) {
         ["Numera Browser.exe", "engine/numera-engine.exe"]
-    } else {
+    } else if cfg!(target_os = "macos") {
         ["numera", "engine/numera-engine"]
+    } else {
+        ["Numera Browser", "engine/numera-engine"]
     } {
         tmp.write(name, b"typed external boundary fixture, never executed")?;
     }
@@ -49,7 +51,7 @@ pub(super) fn archive_runtime(extension: &str) -> TestResult {
     let tmp = Temp::new("release-archive")?;
     let stage = tmp.0.join("Numera Browser");
     fs::create_dir(&stage)?;
-    fs::write(stage.join("numera"), b"not executed")?;
+    fs::write(stage.join("Numera Browser"), b"not executed")?;
     fs::create_dir(stage.join(".updates"))?;
     fs::write(
         stage.join(".updates/activation.json"),
@@ -75,7 +77,7 @@ pub(super) fn archive_runtime(extension: &str) -> TestResult {
             .map(|entry| Ok(entry?.path()?.to_string_lossy().into_owned()))
             .collect::<ci::Result<Vec<_>>>()?
     };
-    assert!(names.contains(&"Numera Browser/numera".into()));
+    assert!(names.contains(&"Numera Browser/Numera Browser".into()));
     assert!(
         !names
             .iter()
@@ -87,7 +89,7 @@ pub(super) fn permission_archive(mode: u32) -> TestResult {
     let tmp = Temp::new("release-permission")?;
     let stage = tmp.0.join("Numera Browser");
     fs::create_dir(&stage)?;
-    let path = stage.join("numera");
+    let path = stage.join("Numera Browser");
     fs::write(&path, b"not executed fixture")?;
     #[cfg(unix)]
     {
@@ -107,7 +109,7 @@ pub(super) fn permission_archive(mode: u32) -> TestResult {
     let mut found = false;
     for entry in packed.entries()? {
         let mut entry = entry?;
-        if entry.path()?.to_string_lossy() == "Numera Browser/numera" {
+        if entry.path()?.to_string_lossy() == "Numera Browser/Numera Browser" {
             found = true;
             assert_eq!(entry.header().mode()? & 0o777, mode);
             let pairs = entry
@@ -176,9 +178,30 @@ pub(super) fn codeql_case(damage: &str) -> TestResult {
         check["conclusion"] = "failure".into();
         checks.push(check);
     }
-    let result = evidence::codeql(&json!([{"check_runs":checks}]), &sha);
+    let pages = json!([{"check_runs":checks}]);
+    assert_eq!(
+        evidence::codeql_settling(&pages, &sha),
+        matches!(damage, "scanner-only" | "pending")
+    );
+    let result = evidence::codeql(&pages, &sha);
     if damage == "None" {
         assert_eq!(result?, 42);
+        let mut neutral = pages;
+        neutral[0]["check_runs"][0]["conclusion"] = "neutral".into();
+        assert!(evidence::codeql_settling(&neutral, &sha));
+        assert!(evidence::codeql(&neutral, &sha).is_err());
+        for conclusion in [
+            "failure",
+            "cancelled",
+            "timed_out",
+            "action_required",
+            "skipped",
+        ] {
+            neutral[0]["check_runs"][0]["conclusion"] = conclusion.into();
+            assert!(!evidence::codeql_settling(&neutral, &sha));
+            assert!(evidence::codeql(&neutral, &sha).is_err());
+        }
+        assert!(!evidence::codeql_settling(&Value::Null, &sha));
         codeql_analyses_cases(&sha)?;
     } else {
         assert!(result.is_err());

@@ -1,6 +1,6 @@
 # Using Numera Browser without a GUI
 
-In Numera Browser 0.39.0, `numera-engine` runs the Rust CLI, MCP server and Axum HTTP API. Use the CLI for a single command, the HTTP API for the same service the dashboard uses, or MCP for tools that expose input schemas. Both standalone and server modes can use the same data root; do not run two sessions against the same profile.
+In Numera Browser 0.40.0, `numera-engine` runs the Rust CLI, MCP server and Axum HTTP API. Use the CLI for a single command, the HTTP API for the same service the dashboard uses, or MCP for tools that expose input schemas. Both standalone and server modes can use the same data root; do not run two sessions against the same profile.
 
 ## Structured CLI output
 
@@ -46,10 +46,10 @@ numera-engine --data-dir ./qa-data serve --port 8787
 curl --fail --silent --show-error http://127.0.0.1:8787/api/ready
 ```
 
-A 0.39.0 server with authentication enabled returns:
+A 0.40.0 server with authentication enabled returns:
 
 ```json
-{"ok": true, "service": "numera-browser", "version": "0.39.0", "authRequired": true}
+{"ok": true, "service": "numera-browser", "version": "0.40.0", "authRequired": true}
 ```
 
 `/api/ready` does not require a token and does not return profile data. `/api/health` requires authentication when the server is locked. Set `NUMERA_API_TOKEN` in the server environment, or use `numera-engine token create <name>` against the server's data root to mint a named token. Numera shows the token once and stores only its hash. Use `token list` and `token revoke <id>` to manage named credentials. Send them as `Authorization: Bearer <token>`. The HTTP MCP endpoint requires a valid bearer even if the other API routes are unlocked.

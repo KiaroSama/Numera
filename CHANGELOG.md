@@ -4,6 +4,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-02
+
+- Recover retained workflow results from older runs and verify the optional parser in CI (#138).
+- Recover failed first-time Scrapling installs (R09), report typed isolated HTTP failures (R10), and use the native CLI presentation for `extract` and `support` (N01, #144).
+- Wait for a valid, bounded readiness response before opening the dashboard (N02, #142).
+- Replace the yanked SHA-2 release with `sha2` 0.11.3 and refresh the verified build inputs (N03, #143).
+- Update Tauri to 2.13.0 (#137), `rustls` to 0.23.47, `http` to 1.6.0, `ipnet` to 2.12.3, `byteorder` to 1.5.1, `cc` to 1.12.0, `find-msvc-tools` to 0.1.16, and `pin-project-lite` to 0.2.19 where applicable. Keep the dashboard and browser-page WASM builds on the coordinated `wasm-bindgen` 0.2.129 family.
+- Name the Linux desktop shell `Numera Browser`. The Windows shell remains `Numera Browser.exe`.
+- Give GitHub up to 210 seconds to settle a CodeQL verdict. Signing still requires successful evidence for the exact source.
+
 ## [0.39.0] - 2026-12-02
 
 - Integrate PRs #131, #134 and #135 and Dependabot updates #122 through #129.

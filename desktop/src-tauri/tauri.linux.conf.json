@@ -1,5 +1,5 @@
 {
-  "mainBinaryName": "numera",
+  "mainBinaryName": "Numera Browser",
   "bundle": {
     "targets": ["appimage", "deb"]
   }

@@ -314,7 +314,7 @@ pub fn run(root: &Path, mut args: impl Iterator<Item = OsString>) -> Result<()> 
             if repository != "KiaroSama/Numera-Browser" || !canonical_sha(&sha) {
                 return fail("CodeQL gate requires owning repository and exact source");
             }
-            let deadline = Instant::now() + Duration::from_secs(45);
+            let deadline = Instant::now() + Duration::from_secs(210);
             let subject = if std::env::var("GITHUB_EVENT_NAME").as_deref() == Ok("pull_request") {
                 Some(codeql_source::codeql_pr_source(
                     root,
@@ -332,47 +332,12 @@ pub fn run(root: &Path, mut args: impl Iterator<Item = OsString>) -> Result<()> 
             if let Some(subject) = &subject {
                 codeql_source::retain_codeql_subject(subject, None)?;
             }
-            let output = codeql_source::codeql_output(
-                Command::new("gh").args([
-                    "api",
-                    "--hostname",
-                    "github.com",
-                    "--paginate",
-                    "--slurp",
-                    &format!(
-                        "repos/{repository}/commits/{analysis_sha}/check-runs?per_page=100&filter=latest"
-                    ),
-                ]),
+            let (kind, id) = codeql_source::poll_verdict(
+                &repository,
+                analysis_sha,
+                subject.is_none(),
                 deadline,
-                4 * 1024 * 1024,
             )?;
-            let verdict = evidence::codeql(&decode(&output)?, analysis_sha);
-            let (kind, id) = match verdict {
-                Ok(check) => ("check", check),
-                Err(error)
-                    if subject.is_none()
-                        && error.to_string()
-                            == "Independent CodeQL verdict is unavailable; signing is blocked" =>
-                {
-                    let analyses_output = codeql_source::codeql_output(
-                        Command::new("gh").args([
-                            "api",
-                            "--hostname",
-                            "github.com",
-                            &format!("repos/{repository}/code-scanning/analyses?tool_name=CodeQL&per_page=100"),
-                        ]),
-                        deadline,
-                        4 * 1024 * 1024,
-                    )?;
-                    let id = evidence::codeql_analyses(
-                        &decode(&analyses_output)?,
-                        analysis_sha,
-                        &["/language:actions", "/language:rust"],
-                    )?;
-                    ("analysis", id)
-                }
-                Err(error) => return Err(error),
-            };
             if let Some(subject) = &subject {
                 codeql_source::retain_codeql_subject(subject, Some(id))?;
             }

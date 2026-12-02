@@ -451,8 +451,10 @@ where
     let clean = super::release_signing::tool_environment(environment, "identity");
     for relative in if cfg!(windows) {
         ["Numera Browser.exe", "engine/numera-engine.exe"]
-    } else {
+    } else if cfg!(target_os = "macos") {
         ["numera", "engine/numera-engine"]
+    } else {
+        ["Numera Browser", "engine/numera-engine"]
     } {
         let path = stage.join(relative);
         regular(&path, false)?;

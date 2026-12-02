@@ -23,7 +23,7 @@
 
 </div>
 
-Numera Browser is a local browser profile manager. Version 0.39.0 has a Rust engine, CLI,
+Numera Browser is a local browser profile manager. Version 0.40.0 has a Rust engine, CLI,
 Axum HTTP API, MCP server and Rust/WASM dashboard in a Tauri desktop window. It runs
 compatible Chromium or Firefox builds through the selected browser driver.
 
@@ -61,17 +61,17 @@ On Windows, the signed MSI is the primary installer. For example, in PowerShell 
 run this after verifying the matching download:
 
 ```powershell
-$msi = Get-Item -LiteralPath '.\numera-browser-0.39.0-windows-x64.msi'
+$msi = Get-Item -LiteralPath '.\numera-browser-0.40.0-windows-x64.msi'
 msiexec.exe /i $msi.FullName
 ```
 
 On Linux, use the package manager for the DEB, or make the AppImage executable:
 
 ```bash
-sudo apt install ./numera-browser-0.39.0-linux-x64.deb
+sudo apt install ./numera-browser-0.40.0-linux-x64.deb
 # Or, for AppImage:
-chmod +x ./numera-browser-0.39.0-linux-x64.AppImage
-./numera-browser-0.39.0-linux-x64.AppImage
+chmod +x ./numera-browser-0.40.0-linux-x64.AppImage
+./numera-browser-0.40.0-linux-x64.AppImage
 ```
 
 For a portable ZIP, extract the whole `Numera Browser` directory and leave the
@@ -84,9 +84,13 @@ platform prerequisites and Docker.
 ### Desktop GUI
 
 Start Numera Browser from the installed app menu, or run `Numera Browser.exe` on Windows
-or `./numera` on Linux from the portable folder. The app starts its own loopback
-manager. Check that the footer says **Engine online**, then create and launch a
-profile. See [browser backends](#browser-backends) if the selected browser is missing. Open **Help** for project links, keyboard shortcuts and the **Donate** section. Windows portable users on 0.38.1 must [upgrade manually](docs/updates.md#end-user-flow) for the renamed executable.
+or `./"Numera Browser"` on Linux from the portable folder. The app starts its own
+loopback manager. Check that the footer says **Engine online**, then create and
+launch a profile. See [browser backends](#browser-backends) if the browser is
+missing. Open **Help** for project links, shortcuts and **Donate**.
+
+The executable rename requires a [manual portable upgrade](docs/updates.md#end-user-flow)
+from Windows 0.38.1 to 0.39.0 and from Linux 0.39.0 (`numera`) to 0.40.0 (`Numera Browser`).
 
 ### Headless server
 

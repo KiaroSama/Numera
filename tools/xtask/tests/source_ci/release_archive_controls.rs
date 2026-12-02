@@ -57,7 +57,7 @@ pub(super) fn inventory(mode: u32) -> TestResult {
     let tmp = Temp::new("release-inventory")?;
     let stage = tmp.0.join("Numera Browser");
     fs::create_dir(&stage)?;
-    let executable = stage.join("numera");
+    let executable = stage.join("Numera Browser");
     fs::write(&executable, b"fixture executable, never run")?;
     #[cfg(unix)]
     {
@@ -110,10 +110,10 @@ pub(super) fn inventory(mode: u32) -> TestResult {
         .collect::<BTreeMap<_, _>>();
     assert_eq!(
         rows.keys().copied().collect::<BTreeSet<_>>(),
-        BTreeSet::from(["numera", "LICENSE"])
+        BTreeSet::from(["Numera Browser", "LICENSE"])
     );
-    assert_eq!(rows["numera"]["sha256"], ci::digest(&executable)?);
-    assert_eq!(rows["numera"]["executable"], mode & 0o111 != 0);
+    assert_eq!(rows["Numera Browser"]["sha256"], ci::digest(&executable)?);
+    assert_eq!(rows["Numera Browser"]["executable"], mode & 0o111 != 0);
     fs::create_dir(stage.join("data"))?;
     fs::write(stage.join("data/profile.json"), b"{}")?;
     assert!(

@@ -12,7 +12,7 @@ Select a completed [GitHub Release](https://github.com/KiaroSama/Numera-Browser/
 2. Choose the signed MSI for your CPU. From the download directory in PowerShell 7, substitute the filename as needed:
 
    ```powershell
-   $msi = Get-Item -LiteralPath '.\numera-browser-0.39.0-windows-x64.msi'
+   $msi = Get-Item -LiteralPath '.\numera-browser-0.40.0-windows-x64.msi'
    Get-AuthenticodeSignature -LiteralPath $msi.FullName
    msiexec.exe /i $msi.FullName
    ```
@@ -25,15 +25,15 @@ Select a completed [GitHub Release](https://github.com/KiaroSama/Numera-Browser/
 Linux desktop packages need WebKitGTK 4.1, GTK 3 and the installed browser's system libraries. Check your distribution's package names and version support.
 
 ```bash
-sudo apt install ./numera-browser-0.39.0-linux-x64.deb
+sudo apt install ./numera-browser-0.40.0-linux-x64.deb
 # Or, for AppImage:
-chmod +x ./numera-browser-0.39.0-linux-x64.AppImage
-./numera-browser-0.39.0-linux-x64.AppImage
+chmod +x ./numera-browser-0.40.0-linux-x64.AppImage
+./numera-browser-0.40.0-linux-x64.AppImage
 ```
 
 ### Portable desktop
 
-Extract the whole `Numera Browser` folder into a writable location. Keep the engine, resources, notices and manifests beside the shell. Run `& '.\Numera Browser.exe'` in PowerShell 7 or `./numera` in Bash from that folder. Closing the window shuts down the owned manager and its sessions.
+Extract the whole `Numera Browser` folder into a writable location. Keep the engine, resources, notices and manifests beside the shell. Run `& '.\Numera Browser.exe'` in PowerShell 7 or `./"Numera Browser"` in Bash from that folder. Closing the window shuts down the owned manager and its sessions.
 
 A complete portable package needs no separate Python or Node installation. The OS still supplies the WebView and system libraries. ARM64 packages do not include vendor browsers. Install only SDK and browser builds that support your target.
 
@@ -170,7 +170,7 @@ compatible vendor resources separately if you need to launch browsers.
 PowerShell 7:
 
 ```powershell
-Expand-Archive -LiteralPath '.\numera-browser-cli-0.39.0-windows-x64.zip' -DestinationPath '.\numera-cli'
+Expand-Archive -LiteralPath '.\numera-browser-cli-0.40.0-windows-x64.zip' -DestinationPath '.\numera-cli'
 Set-Location -LiteralPath '.\numera-cli'
 .\numera-engine.exe --help
 .\numera-engine.exe --data-dir .\numera-data serve --host 127.0.0.1 --port 8787
@@ -180,7 +180,7 @@ Bash:
 
 ```bash
 mkdir -p ./numera-cli
-tar -xzf ./numera-browser-cli-0.39.0-linux-x64.tar.gz -C ./numera-cli
+tar -xzf ./numera-browser-cli-0.40.0-linux-x64.tar.gz -C ./numera-cli
 cd ./numera-cli
 ./numera-engine --help
 ./numera-engine --data-dir ./numera-data serve --host 127.0.0.1 --port 8787

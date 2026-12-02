@@ -95,7 +95,7 @@ impl Build {
         let names: &[_] = if windows {
             &["Numera Browser.exe", "numera.exe"]
         } else {
-            &["numera"]
+            &["Numera Browser", "numera"]
         };
         names
             .iter()

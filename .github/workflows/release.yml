@@ -104,7 +104,7 @@ jobs:
           set -euo pipefail
           stage='release-input/Numera Browser'
           suffix=''
-          shell='numera'
+          shell='Numera Browser'
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; shell='Numera Browser.exe'; fi
           for file in "$shell" "engine/numera-engine$suffix" "engine/numera-browser-runtime$suffix"; do
             cargo run --manifest-path tools/xtask/Cargo.toml --locked -- verify-binary --executable "$stage/$file" --target "$PLATFORM"

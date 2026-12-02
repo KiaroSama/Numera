@@ -201,7 +201,7 @@ mod tests {
             serde_json::from_slice(&std::fs::read(shell.join("tauri.linux.conf.json"))?)?;
         assert_eq!(config["build"]["frontendDist"], "../ui");
         assert_eq!(config["mainBinaryName"], "Numera Browser");
-        assert_eq!(linux["mainBinaryName"], "numera");
+        assert_eq!(linux["mainBinaryName"], "Numera Browser");
         assert_eq!(config["app"]["windows"][0]["backgroundColor"], "#0a0c11");
         let splash = std::fs::read_to_string(shell.join("../ui/index.html"))?;
         assert!(

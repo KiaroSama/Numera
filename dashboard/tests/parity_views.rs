@@ -8,7 +8,7 @@ use serde_json::json;
 fn help_renders_navigation_documentation_and_every_readme_wallet() {
     let app = App {
         view: "help".into(),
-        config: json!({"version": "0.39.0"}),
+        config: json!({"version": "0.40.0"}),
         ..App::default()
     };
     assert!(render::app(&app).contains(r#"data-action="nav" data-id="help""#));
@@ -18,7 +18,7 @@ fn help_renders_navigation_documentation_and_every_readme_wallet() {
         })
     );
     let html = render::view(&app);
-    assert!(html.contains("Help &amp; Documentation") && html.contains("v0.39.0"));
+    assert!(html.contains("Help &amp; Documentation") && html.contains("v0.40.0"));
     assert!(html.contains("Thank you for using Numera Browser. If this project saves you time or helps your work, optional donations help support ongoing maintenance and signed releases."));
     for suffix in ["", "#readme", "/releases", "/issues"] {
         assert!(html.contains(&format!(

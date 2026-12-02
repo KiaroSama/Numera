@@ -4,7 +4,7 @@
 
 The updater handles complete, signed portable release generations. A generation contains the shell, Rust manager, browser worker, dashboard and notices. Available browser resources vary by platform. Source checkouts, containers, installer-based deployments and CLI-only archives update through their own installation routes.
 
-`numera-engine update config` reads or changes local update preferences. In 0.39.0,
+`numera-engine update config` reads or changes local update preferences. In 0.40.0,
 CLI and HTTP checks use the same authenticated loopback desktop bridge. Without
 that bridge, a check reports `unavailable` and `checked: false`; remote versions
 are unknown. A signed check distinguishes `available`, `current` and
@@ -26,7 +26,14 @@ When automatic app updates are enabled, the desktop can download and install a s
 
 Keep enough writable space for the archive, expanded files and rollback. Managed files changed outside the supported release process can prevent verification. Do not bypass that refusal by deleting manifests or clearing ownership records.
 
-On Windows, the 0.38.1 portable updater expects `numera.exe` and cannot install the renamed `Numera Browser.exe` from 0.39.0. Close the old app and extract the verified new archive to a separate folder. If you use a portable `data` folder beside the old executable, copy it into the new folder before starting the new app. Keep the original until you have checked your profiles and settings.
+These portable upgrades require manual installation because the old updater expects the old executable name:
+
+| Platform | From | To |
+|---|---|---|
+| Windows | 0.38.1 (`numera.exe`) | 0.39.0 (`Numera Browser.exe`) |
+| Linux | 0.39.0 (`numera`) | 0.40.0 (`Numera Browser`) |
+
+Close the old app and extract the verified new archive to a separate folder. If you use a portable `data` folder beside the old executable, copy it into the new folder before starting the new app. Keep the original until you have checked your profiles and settings.
 
 ### Browser updates
 
@@ -100,7 +107,7 @@ Bash:
 
 ```bash
 set -euo pipefail
-asset=numera-browser-0.39.0-linux-x64-portable.zip
+asset=numera-browser-0.40.0-linux-x64-portable.zip
 openssl x509 -in code-signing-cert.pem -pubkey -noout -out trusted-publisher-key.pem
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature SHA256SUMS.sig SHA256SUMS
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature "$asset.sig" "$asset"
@@ -110,7 +117,7 @@ awk -v asset="$asset" '$2 == asset { print }' SHA256SUMS | sha256sum --check --s
 PowerShell 7 (with OpenSSL on `PATH`):
 
 ```powershell
-$asset = 'numera-browser-0.39.0-windows-x64.msi'
+$asset = 'numera-browser-0.40.0-windows-x64.msi'
 openssl x509 -in code-signing-cert.pem -pubkey -noout -out trusted-publisher-key.pem
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the trusted certificate' }
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature SHA256SUMS.sig SHA256SUMS

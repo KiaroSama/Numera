@@ -5,7 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 pub(super) fn codeql_output(
@@ -37,6 +37,68 @@ fn codeql_api(endpoint: &str, deadline: Instant) -> Result<Value> {
         4 * 1024 * 1024,
     )?)
 }
+pub(super) fn poll_verdict(
+    repository: &str,
+    sha: &str,
+    fallback: bool,
+    deadline: Instant,
+) -> Result<(&'static str, u64)> {
+    let checks = format!("repos/{repository}/commits/{sha}/check-runs?per_page=100&filter=latest");
+    let mut prior = None;
+    loop {
+        if Instant::now() >= deadline
+            && let Some(error) = prior
+        {
+            return Err(error);
+        }
+        let output = codeql_output(
+            Command::new("gh").args([
+                "api",
+                "--hostname",
+                "github.com",
+                "--paginate",
+                "--slurp",
+                &checks,
+            ]),
+            deadline,
+            4 * 1024 * 1024,
+        );
+        let pages: Value = match output {
+            Ok(bytes) => decode(&bytes)?,
+            Err(error) if Instant::now() >= deadline => return Err(prior.unwrap_or(error)),
+            Err(error) => return Err(error),
+        };
+        let error = match evidence::codeql(&pages, sha) {
+            Ok(check) => return Ok(("check", check)),
+            Err(error) if evidence::codeql_settling(&pages, sha) => error,
+            Err(error) => return Err(error),
+        };
+        if fallback && error.to_string() == evidence::CODEQL_MISSING && Instant::now() < deadline {
+            let endpoint =
+                format!("repos/{repository}/code-scanning/analyses?tool_name=CodeQL&per_page=100");
+            let analysis = codeql_api(&endpoint, deadline).and_then(|analyses| {
+                evidence::codeql_analyses(&analyses, sha, &["/language:actions", "/language:rust"])
+            });
+            match analysis {
+                Ok(id) => return Ok(("analysis", id)),
+                Err(_) if Instant::now() >= deadline => return Err(error),
+                Err(missing)
+                    if missing
+                        .to_string()
+                        .starts_with("CodeQL analysis is missing for ") => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(error);
+        }
+        eprintln!("CodeQL verdict is still settling for {sha}; retrying");
+        prior = Some(error);
+        std::thread::sleep(Duration::from_secs(15).min(remaining));
+    }
+}
+
 pub fn codeql_local_source(root: &Path, deadline: Instant) -> Result<evidence::CodeqlLocalSource> {
     let git_text = |args: &[&str]| -> Result<String> {
         Ok(String::from_utf8(codeql_output(
