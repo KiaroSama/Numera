@@ -46,8 +46,8 @@ jobs:
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
           sha256sum --check --strict <<'SHA256'
-          201aae47a861d0d9efffc994421534ccb76e2b2863887d9692f7e43a29260db8  tools/security-scan/Cargo.toml
-          b081ca7079762f79349cd40a6518611f8840786fc92a523439ae913320f73930  tools/security-scan/Cargo.lock
+          62276adddaba530bdc81c55949882abce7c2a7ffd85ede9e4ec1240a76a1b53c  tools/security-scan/Cargo.toml
+          b42cfbf7aba78e827a7b24caf4393838a6037976270426a8bc84f4b666f1ebfa  tools/security-scan/Cargo.lock
           240bb7d693a05215f2f19bce6693d55d06ac4aaf9526d96d7494959cdb60aa84  tools/security-scan/src/main.rs
           edce532712685b304b88fbf6ea5172765dda2ff042826702b24a4a14340a57cd  tools/security-scan/src/contract.rs
           SHA256

@@ -42,7 +42,7 @@ fn live_contracts_1_1() -> TestResult {
         profiles.keys().cloned().collect::<BTreeSet<_>>(),
         BTreeSet::from([
             "profile.dev.package.numera-core".into(),
-            "profile.dev.package.\"sha2:0.11.2\"".into()
+            "profile.dev.package.\"sha2:0.11.3\"".into()
         ])
     );
     assert!(profiles.values().all(|value| value == "opt-level = 1"));

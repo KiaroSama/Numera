@@ -49,8 +49,8 @@
     "version": "0.160.0"
   },
   "source_sha256": {
-    "browser-page-rust/Cargo.lock": "7577a26a5e8dfcb16e3e5c986d8c2db585a8798f9d68678c63c650529c0d3208",
-    "browser-page-rust/Cargo.toml": "4bc1c6a872ea8019e0ca2d7f0e73675e3f4483cab8299bcb1409f32edf320315",
+    "browser-page-rust/Cargo.lock": "3305a5b0324567a717741212f69d6f94eb6c67e75b644b298c8247a04c299a14",
+    "browser-page-rust/Cargo.toml": "b40b0cf06965dcbabe64f64bbd55d499c677156af9f4c4932bb08990083c16eb",
     "browser-page-rust/src/artifact.rs": "1e16dbfb2ba437f8e528f1ba8407ee1ab80b2d44100b6b4c54372b6f5f1227b3",
     "browser-page-rust/src/bin/browser-page-build.rs": "ea0f5a4aad47d4cebcd7f8a88c0a2bf7e9c38694be3e8ce1a27061434ce834f4",
     "browser-page-rust/src/identity.rs": "13439ae3f2ccc78baf5eb782fe7151f91f0997b5866ab76fcc02230c8e4bc642",
