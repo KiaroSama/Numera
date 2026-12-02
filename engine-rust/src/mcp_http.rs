@@ -8,6 +8,12 @@ use axum::{Router, extract::DefaultBodyLimit, routing::MethodRouter};
 use serde_json::{Value, json};
 use std::io;
 
+pub(crate) fn is_fleet_result(payload: &Value) -> bool {
+    payload.get("results").is_some_and(Value::is_array)
+        && payload.get("summary").is_some_and(Value::is_object)
+        && payload.get("exit_code").is_some_and(Value::is_i64)
+}
+
 pub(crate) fn mcp_routes<S>(handler: MethodRouter<S>, state: S) -> Router
 where
     S: Clone + Send + Sync + 'static,
@@ -54,7 +60,7 @@ pub(crate) fn handle_http(
                 if outcome.exit != 0
                     && outcome.payload.get("hint").is_none()
                     && outcome.payload.get("workflow_id").is_none()
-                    && !crate::mcp::is_fleet_result(&outcome.payload)
+                    && !is_fleet_result(&outcome.payload)
                     && !name.starts_with("scrapling_") =>
             {
                 let mut outcome = outcome;

@@ -153,6 +153,8 @@ const SURFACES: &[Surface] = &[
 
 fn tool_name(path: &str) -> String {
     match path {
+        "pages list" => "list_pages".into(),
+        "support" => "get_support_info".into(),
         "engines status" => "engine_providers".into(),
         "profiles capabilities <id>" => "profile_capabilities".into(),
         "profiles identity show <id>" => "profile_effective_identity".into(),
@@ -194,12 +196,13 @@ fn v038_api_entries_match_the_cli_and_mcp_catalog() -> Result<(), Box<dyn std::e
                 "Missing MCP tool {tool}"
             );
             assert!(
-                operation["responses"]["200"]["content"]["application/json"]["schema"].is_object()
+                operation["responses"]["200"]["content"]["application/json"]["schema"].is_object(),
+                "Missing JSON response schema for {command}"
             );
             inspected += 1;
         }
     }
-    assert_eq!(inspected, 14);
+    assert_eq!(inspected, 20);
     Ok(())
 }
 

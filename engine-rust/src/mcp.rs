@@ -2,7 +2,7 @@
 use crate::{
     cli::{profile_commands::Outcome, reflection},
     conversion::truth,
-    mcp_http::input_error,
+    mcp_http::{input_error, is_fleet_result},
 };
 use serde_json::{Map, Value, json};
 use std::io;
@@ -14,12 +14,6 @@ pub const DEFAULT_PROTOCOL: &str = "2024-11-05";
 fn ok(id: Value, result: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"result":result})
 }
-pub(crate) fn is_fleet_result(payload: &Value) -> bool {
-    payload.get("results").is_some_and(Value::is_array)
-        && payload.get("summary").is_some_and(Value::is_object)
-        && payload.get("exit_code").is_some_and(Value::is_i64)
-}
-
 pub fn tool_result(outcome: Outcome) -> io::Result<Value> {
     let error = outcome.exit != 0
         && (outcome.payload.get("hint").is_some()

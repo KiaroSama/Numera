@@ -238,7 +238,10 @@ fn fleet_reports_success_partial_failure_and_bad_counts_across_surfaces() -> Tes
             .1["exit_code"],
         0
     );
+    drop(client);
+    drop(repo);
     server.stop(BUDGET)?;
+    drop(server);
     temporary.cleanup()?;
     Ok(())
 }

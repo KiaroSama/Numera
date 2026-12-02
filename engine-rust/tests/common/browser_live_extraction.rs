@@ -67,9 +67,12 @@ pub(super) fn assert_html_snapshot(
     let refused = snapshot(adapter, "https://outside-authorized-origin.invalid", 1024)?;
     assert_eq!(refused["failure_code"], "page_not_found");
     let listing = adapter.call("list-pages", Map::new(), Duration::from_secs(5))?;
-    let reference = listing["pages"][0]["page_ref"]
-        .as_str()
-        .ok_or("Missing page ref")?;
+    let pages = listing["pages"].as_array().ok_or("Missing owned pages")?;
+    let reference = pages
+        .iter()
+        .find(|page| page["origin"] == origin && page["active"] == true)
+        .and_then(|page| page["page_ref"].as_str())
+        .ok_or("Missing active page ref for the fixture origin")?;
     let exact = adapter.call(
         "html-snapshot",
         Map::from_iter([
@@ -84,6 +87,19 @@ pub(super) fn assert_html_snapshot(
         exact["html"],
         &expected[..expected.floor_char_boundary(128)]
     );
+    if let Some(other) = pages.iter().find(|page| page["origin"] != origin) {
+        let denied = adapter.call(
+            "html-snapshot",
+            Map::from_iter([
+                ("origin".into(), json!(origin)),
+                ("page_ref".into(), other["page_ref"].clone()),
+                ("max_bytes".into(), json!(128)),
+            ]),
+            Duration::from_secs(5),
+        )?;
+        assert_eq!(denied["failure_code"], "origin_denied");
+        assert!(denied.get("html").is_none());
+    }
     let stale = adapter.call(
         "html-snapshot",
         Map::from_iter([

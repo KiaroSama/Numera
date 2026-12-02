@@ -228,6 +228,9 @@ fn assert_https_proxy(
         server_closed?;
         result?;
         assert!(matches!(claims::read(root, "a"), claims::Claim::Absent));
+        drop(adapter);
+        drop(relay);
+        drop(server);
         temporary.cleanup()?;
     }
     Ok(())
@@ -610,7 +613,9 @@ fn selected_sdk_opens_real_persistent_context_in_native_owned_tree()
             assert!(registry.shutdown(Duration::from_secs(10)).is_empty());
             Ok(())
         } else {
-            adapter.finish(Duration::from_secs(10))
+            let result = adapter.finish(Duration::from_secs(10));
+            drop(adapter);
+            result
         };
         if result.is_err() || cleanup.is_err() {
             for entry in std::fs::read_dir(root.join("logs"))? {

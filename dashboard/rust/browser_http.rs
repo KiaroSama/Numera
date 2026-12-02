@@ -186,7 +186,9 @@ pub(super) async fn request(
         }
         return Err(error);
     }
-    let v = if path.starts_with("/api/workflows/runs/")
+    let v = if path
+        .strip_prefix("/api/workflows/runs")
+        .is_some_and(|rest| rest.starts_with('/'))
         && (path.ends_with("/export") || path.ends_with("/results"))
     {
         let bytes = bounded_bytes(

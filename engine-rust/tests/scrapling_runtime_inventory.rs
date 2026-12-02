@@ -34,12 +34,14 @@ fn inventory_inputs(
     let local = reqwest::Url::from_file_path(&wheel).map_err(|()| "Invalid test wheel path")?;
     let mut source = String::new();
     let mut installed = json!({"pip":report["pip_version"]});
+    let separators = regex::Regex::new(r"[-_.]+")?;
     for row in report["install"]
         .as_array_mut()
         .ok_or("Missing install report rows")?
     {
         let name = row["metadata"]["name"].as_str().ok_or("Missing name")?;
-        installed[name] = row["metadata"]["version"].clone();
+        let name = separators.replace_all(name, "-").to_ascii_lowercase();
+        installed[name.as_str()] = row["metadata"]["version"].clone();
         if name == "scrapling" {
             source = row["download_info"]["url"]
                 .as_str()

@@ -77,6 +77,13 @@ fn settings_http_preserves_original_text_refusals_and_short_circuits()
                 assert_eq!(value["root"], json!(root));
                 value["root"] = "fixture-root".into();
             }
+            if case["url"] == "/api/config" && value.get("support_url").is_some() {
+                assert_eq!(value["support_url"], "/api/support");
+                value
+                    .as_object_mut()
+                    .ok_or("Config missing")?
+                    .remove("support_url");
+            }
             let mut expected = case["result"].clone();
             if expected.get("version").and_then(Value::as_str) == Some("0.36.0") {
                 assert_eq!(value["version"], env!("CARGO_PKG_VERSION"));

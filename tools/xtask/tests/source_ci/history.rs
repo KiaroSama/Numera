@@ -740,10 +740,10 @@ fn options_caller_controls() -> TestResult {
             "options" => options.extend_from_slice(b"\n// unreviewed"),
             "prepared" => {
                 let text = String::from_utf8(options)?;
-                let original = "pub fn build_prepared(";
+                let original = "pub(crate) fn build_prepared(";
                 assert_eq!(text.matches(original).count(), 1);
                 options = text
-                    .replace(original, "pub fn changed_prepared(")
+                    .replace(original, "pub(crate) fn changed_prepared(")
                     .into_bytes();
             }
             "launch" => launch.extend_from_slice(b"\n// unreviewed"),

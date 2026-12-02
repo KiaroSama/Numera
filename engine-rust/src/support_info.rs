@@ -9,7 +9,7 @@ pub(crate) fn document() -> Value {
         ("USDT, TRX, USDC, etc.", "TRC20", "TWBA3xFTqgZAeAYMxqo85xWnzvty3DcAhw"),
         ("Ethereum (ETH)", "ERC20", EVM),
         ("TON", "TON", "UQCN8Umo_OfOWqImZetQsrNStPcmLkMAKajFyiCOhso23NDb"),
-        ("Litecoin (LTC)", "Litecoin", "ltc1qntqnnrunadurnw4cshv3qgspywrueyyeyngwuy"),
+        ("Litecoin (LTC)", "LTC", "ltc1qntqnnrunadurnw4cshv3qgspywrueyyeyngwuy"),
         ("Solana (SOL)", "Solana", "7B2wkczUjmkDhETwQuknBL8sUsbuV7nErxc317TmQuwR"),
         ("Polygon (POL)", "Polygon", EVM),
     ].into_iter().map(|(currency, network, address)| json!({"currency":currency,"network":network,"address":address})).collect();
@@ -23,7 +23,7 @@ mod tests {
     #[test]
     fn support_wallets_match_the_readme_table() {
         let readme = include_str!("../../README.md")
-            .split("## Donate\n")
+            .split("## Donate")
             .nth(1)
             .expect("Donate section");
         let document = super::document();

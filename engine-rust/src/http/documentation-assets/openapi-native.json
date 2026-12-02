@@ -444,7 +444,15 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/NativeFleetBatch"
+            "description": "Batch result. HTTP 200 includes all profile rows even if one or more operations failed. Do not retry an unknown result without checking profile state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "$ref": "#/components/responses/NativeFleetBatch/content/application~1json/schema"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/NativeError400"
@@ -482,7 +490,15 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/NativeFleetBatch"
+            "description": "Batch result. HTTP 200 includes all profile rows even if one or more operations failed. Do not retry an unknown result without checking profile state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "$ref": "#/components/responses/NativeFleetBatch/content/application~1json/schema"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/NativeError400"
