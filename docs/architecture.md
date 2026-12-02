@@ -69,6 +69,26 @@ Android and mobile profiles rather than substituting a desktop OS. Encapsulated
 identity metadata persists per profile across launches and can be regenerated
 explicitly for a stopped profile.
 
+The Camoufox capability report covers each known profile fingerprint field.
+It distinguishes generated or derived settings from Manager options that are
+not forwarded to this backend, and gives a reason for each partial or unsupported
+field. These are launch capability dispositions, not observed page values.
+
+Camoufox replay is bound to its supported identity-generator version, selected
+Firefox major and build metadata, property schema, compiled model/catalog data,
+font configuration, and host OS/architecture. An older record without this
+generation, an unknown generator, or a changed generation requires explicit
+regeneration; launch preserves the existing identity instead of silently
+replacing it. Inspect it with `profiles identity show <id> --json`, then use
+`profiles identity regenerate <id> --json` for a stopped profile. Inspection
+marks old or unsupported generation records as `requires_migration`; runtime
+compatibility is checked again against the selected resources at launch.
+Compatible backup/restore retains the record. A different host platform or
+engine/security build can require regeneration after restore. These metadata
+and preparation-input checks do not authenticate an external browser binary or
+guarantee that ambient GPU, system fonts, or every observable browser surface
+remains unchanged across machines and upgrades.
+
 An `https://` upstream proxy requires TLS with certificate and hostname checks
 before the relay sends `CONNECT` or proxy credentials. `NUMERA_HTTPS_PROXY_CA_PEM`
 adds an optional private proxy CA bundle. A TLS failure does not fall back to

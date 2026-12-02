@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Native launch path for the Camoufox options Numera supplies. Corresponding
 // source: daijro/camoufox 079a6ce8249bab98063e5ac9241e3879a3e6578d.
+#[path = "camoufox_generation.rs"]
+mod generation;
+
 use super::{
     camoufox_coherence as coherence, camoufox_config as config, camoufox_cpu, camoufox_geo,
     camoufox_host,
@@ -266,9 +269,9 @@ impl Prepared {
         let executable = binary(input)?;
         let root = resource_root(&executable)?;
         let major = version(&root, input)?;
-        let properties: Value =
-            serde_json::from_slice(&read(&root.join("properties.json"), 1_048_576)?)
-                .map_err(|_| bad("Camoufox properties are invalid"))?;
+        let properties_bytes = read(&root.join("properties.json"), 1_048_576)?;
+        let properties: Value = serde_json::from_slice(&properties_bytes)
+            .map_err(|_| bad("Camoufox properties are invalid"))?;
         let cpu_available = camoufox_cpu::supported(&properties);
         let requested_cpu = input.get("cpu").filter(|v| !v.is_null());
         let mut cpu_config = Map::new();
@@ -294,12 +297,20 @@ impl Prepared {
             }
             _ => return Err(bad("Camoufox profile identity inputs are invalid").into()),
         };
+        self.phase = "identity-generation";
+        let generation = if let Some(preparation) = &preparation {
+            let generation = generation::current(&root, os, major, &properties_bytes)?;
+            preparation.require_generation(&generation)?;
+            Some(serde_json::to_value(generation).map_err(io::Error::other)?)
+        } else {
+            None
+        };
         let replay = preparation.as_ref().and_then(|input| input.replay());
         let os_name = config::os_name(os);
         if replay.is_some_and(|record| {
             record.resolved_fields.get("os").and_then(Value::as_str) != Some(os_name)
         }) {
-            return Err(bad(
+            return Err(crate::browser::effective_identity::migration_required(
                 "Regenerate the effective identity after changing the Camoufox profile OS",
             )
             .into());
@@ -597,13 +608,19 @@ impl Prepared {
             }
             (identity, prefs)
         };
-        let stable = preparation.as_ref().filter(|_| replay.is_none()).map(|_| {
+        let mut stable = preparation.as_ref().filter(|_| replay.is_none()).map(|_| {
             Map::from_iter([
                 ("os".into(), os_name.into()),
                 ("config".into(), Value::Object(identity.clone())),
                 ("preferences".into(), Value::Object(prefs.clone())),
             ])
         });
+        if let Some(fields) = &mut stable {
+            fields.insert(
+                "generation".into(),
+                generation.ok_or_else(|| bad("Camoufox identity generation is missing"))?,
+            );
+        }
         if preparation.is_some()
             && input
                 .get("geoip")

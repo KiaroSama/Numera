@@ -51,6 +51,11 @@ path = "tests/browser_adapter_protocol.rs"
 required-features = ["native-browser", "test-support"]
 
 [[test]]
+name = "camoufox_identity_replay"
+path = "tests/camoufox_identity_replay.rs"
+required-features = ["native-browser", "native-product", "test-support"]
+
+[[test]]
 name = "source_browser"
 path = "tests/source_browser.rs"
 required-features = ["test-support", "native-product", "native-browser"]

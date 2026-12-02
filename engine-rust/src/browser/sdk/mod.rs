@@ -47,6 +47,13 @@ fn invalid() -> playwright_rs::Error {
 fn error_category(error: &playwright_rs::Error) -> &'static str {
     use playwright_rs::Error;
     match error {
+        Error::Io(error)
+            if error.get_ref().is_some_and(|error| {
+                error.is::<crate::browser::effective_identity::IdentityMigrationRequired>()
+            }) =>
+        {
+            "identity-migration"
+        }
         Error::Io(error) => match error.kind() {
             io::ErrorKind::NotFound => "io-not-found",
             io::ErrorKind::PermissionDenied => "io-denied",
@@ -581,7 +588,7 @@ async fn run() -> io::Result<()> {
                     log.message("ERROR", "numera.browser-adapter", &format!("SDK operation failed category={}",error_category(&error)));
                     // Report cleanup separately only after observing the
                     // native guards. Vendor error text cannot set this flag.
-                    failed = Some(id);
+                    failed = Some((id, error_category(&error) == "identity-migration"));
                     return Err(io::Error::other("SDK operation failed"));
                 }
             }
@@ -612,11 +619,17 @@ async fn run() -> io::Result<()> {
             cleanup_started.elapsed().as_nanos()
         ),
     );
-    if let Some(id) = failed {
+    if let Some((id, identity_migration)) = failed {
         send(
             &mut output,
             id,
-            Err(if cleanup_ok { "sdk" } else { "sdk-cleanup" }),
+            Err(if !cleanup_ok {
+                "sdk-cleanup"
+            } else if identity_migration {
+                "identity-migration"
+            } else {
+                "sdk"
+            }),
         )?;
     }
     if let Some(id) = closing {

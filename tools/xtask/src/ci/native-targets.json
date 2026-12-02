@@ -20,6 +20,7 @@
   "browser_startup_parity",
   "browser_update_receipts",
   "bulk_parity",
+  "camoufox_identity_replay",
   "claim_parity",
   "cli_cookie_parity",
   "cli_import_parity",

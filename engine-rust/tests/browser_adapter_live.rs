@@ -21,6 +21,8 @@ use tower::ServiceExt;
 mod browser_forced_shutdown;
 #[path = "common/browser_logs.rs"]
 mod browser_logs;
+#[path = "common/browser_tls_proxy.rs"]
+mod browser_tls_proxy;
 mod common;
 #[path = "common/hint_site.rs"]
 mod hint_site;
@@ -114,6 +116,281 @@ fn assert_wire(
     Ok(())
 }
 
+fn assert_html_snapshot(
+    adapter: &mut numera_core::browser::adapter::Adapter,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut site = hint_site::HintSite::new()?;
+    let origin = site.url("")?;
+    assert_eq!(
+        adapter.call(
+            "navigate",
+            Map::from_iter([("url".into(), site.url("/extract")?.into())]),
+            Duration::from_secs(35),
+        )?["navigated"],
+        true,
+    );
+    let prepared = adapter.call(
+        "evaluate",
+        Map::from_iter([("expression".into(), r#"() => {
+            document.body.innerHTML = '<main id="extraction-fixture"><p class="selected" data-snapshot-only="attribute">selected-value</p><span hidden>hidden-markup</span><pre id="snapshot-tail"></pre></main>';
+            document.querySelector('#snapshot-tail').textContent = '🙂ع'.repeat(2048);
+            return document.documentElement.outerHTML;
+        }"#.into())]),
+        Duration::from_secs(10),
+    )?;
+    let expected = prepared["value"]
+        .as_str()
+        .ok_or("Snapshot fixture HTML missing")?;
+    let snapshot =
+        |adapter: &mut numera_core::browser::adapter::Adapter, origin: &str, max: usize| {
+            adapter.call(
+                "html-snapshot",
+                Map::from_iter([
+                    ("origin".into(), origin.into()),
+                    ("max_bytes".into(), max.into()),
+                ]),
+                Duration::from_secs(10),
+            )
+        };
+    let full = snapshot(
+        adapter,
+        &origin,
+        numera_core::integrations::worker_protocol::MAX_HTML,
+    )?;
+    assert_eq!(full["html"], expected);
+    assert_eq!(full["truncated"], false);
+    assert!(expected.starts_with("<html"));
+    assert!(
+        expected
+            .contains(r#"<p class="selected" data-snapshot-only="attribute">selected-value</p>"#)
+    );
+    assert!(expected.contains("<span hidden"));
+    assert!(expected.contains("hidden-markup"));
+    // Cut inside a four-byte character as well as at small ASCII budgets.
+    // The RPC must return HTML bytes, not an ARIA tree or a lossy UTF-8 prefix.
+    let unicode = expected
+        .find('🙂')
+        .ok_or("Snapshot Unicode fixture missing")?;
+    for max in [1, 128, unicode + 1] {
+        let bounded = snapshot(adapter, &origin, max)?;
+        let html = bounded["html"]
+            .as_str()
+            .ok_or("Bounded snapshot HTML missing")?;
+        assert!(html.len() <= max);
+        assert_eq!(html, &expected[..expected.floor_char_boundary(max)]);
+        assert_eq!(bounded["truncated"], true);
+    }
+    let refused = snapshot(adapter, "https://outside-authorized-origin.invalid", 1024)?;
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("authorized origin"))
+    );
+    assert!(refused.get("html").is_none());
+    let usable = adapter.call(
+        "evaluate",
+        Map::from_iter([(
+            "expression".into(),
+            "() => [location.origin, document.querySelector('p.selected').textContent]".into(),
+        )]),
+        Duration::from_secs(10),
+    )?;
+    assert_eq!(usable["value"], json!([origin, "selected-value"]));
+    assert_eq!(snapshot(adapter, &origin, 128)?["truncated"], true);
+    assert_eq!(
+        adapter.call(
+            "navigate",
+            Map::from_iter([("url".into(), "about:blank".into())]),
+            Duration::from_secs(35),
+        )?["navigated"],
+        true,
+    );
+    site.finish()?;
+    Ok(())
+}
+
+fn close_live_adapter(
+    adapter: &mut numera_core::browser::adapter::Adapter,
+) -> std::io::Result<Option<i32>> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let observed = (|| {
+        let response = adapter.call("close", Map::new(), Duration::from_secs(5))?;
+        if response["closing"] != true {
+            return Err(std::io::Error::other(
+                "Live browser close was not acknowledged",
+            ));
+        }
+        loop {
+            if let Some(code) = adapter.settled_exit()? {
+                return Ok(Some(code));
+            }
+            // Preserve time for finish to settle receipts and join I/O workers.
+            if deadline.saturating_duration_since(std::time::Instant::now())
+                <= Duration::from_secs(2)
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Live browser did not close within its observation budget",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    })();
+    adapter.finish(deadline.saturating_duration_since(std::time::Instant::now()))?;
+    observed
+}
+
+fn assert_https_proxy(
+    backend: &str,
+    script: &std::path::Path,
+    fingerprint: &Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for authenticated in [false, true] {
+        eprintln!("Browser stage: private-CA HTTPS proxy authenticated={authenticated}");
+        let temporary = common::TempDirectory::new("native-browser-tls-proxy")?;
+        let root = temporary.path();
+        let mut server = browser_tls_proxy::Fixture::new(authenticated)?;
+        let proxy = server.proxy()?;
+        let mut relay = numera_core::network::relay::Relay::start_with_ca_pem(
+            &proxy,
+            server.ca_pem().as_bytes(),
+        )?;
+        let endpoint = relay.url()?;
+        let mut profile = Profile::from_record(&json!({
+            "id":"a", "name":"TLS fixture", "engine":backend,
+            "created_at":1000.0, "updated_at":1000.0, "fingerprint":fingerprint,
+            "startup_urls":["about:blank"],
+        }))?;
+        profile.proxy = Some(proxy);
+        std::fs::create_dir_all(root.join("profiles"))?;
+        std::fs::write(root.join("profiles/a.json"), serde_json::to_vec(&profile)?)?;
+        let (session, profile) =
+            admission::current(root, "a", "fixture", "fixture-host", None, 1000.0)?;
+        let mut command = Command::new(script);
+        command.env("NUMERA_ADAPTER_LOG_DIR", root.join("logs"));
+        let mut adapter = launch::open(
+            session,
+            profile,
+            &mut command,
+            PreparedLaunch {
+                backend,
+                headless: true,
+                extra_args: &[],
+                cwd: root,
+                home: root,
+                country: None,
+                relay: Some(&endpoint),
+                binary_options: Map::new(),
+            },
+            1000.0,
+        )?;
+        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+            assert_eq!(
+                adapter.call(
+                    "navigate",
+                    Map::from_iter([("url".into(), browser_tls_proxy::URL.into())]),
+                    Duration::from_secs(35)
+                )?["navigated"],
+                true
+            );
+            let observed = adapter.call(
+                "evaluate",
+                Map::from_iter([(
+                    "expression".into(),
+                    "() => document.querySelector('#proxy-proof')?.textContent".into(),
+                )]),
+                Duration::from_secs(10),
+            )?;
+            assert_eq!(observed["value"], browser_tls_proxy::MARKER);
+            server.verify();
+            Ok(())
+        })();
+        let settled = close_live_adapter(&mut adapter);
+        let relay_closed = relay.close(Duration::from_secs(5));
+        let server_closed = server.finish();
+        assert_eq!(
+            settled?,
+            Some(0),
+            "TLS browser fixture did not close normally"
+        );
+        relay_closed?;
+        server_closed?;
+        result?;
+        assert!(matches!(claims::read(root, "a"), claims::Claim::Absent));
+        temporary.cleanup()?;
+    }
+    Ok(())
+}
+
+fn camoufox_observation(view: &Value) -> Value {
+    for key in ["userAgent", "platform"] {
+        assert!(
+            view[key].as_str().is_some_and(|value| !value.is_empty()),
+            "Missing Camoufox observation: {key}"
+        );
+    }
+    assert!(
+        view["userAgent"]
+            .as_str()
+            .is_some_and(|value| value.contains("Firefox/"))
+    );
+    assert!(view["cores"].as_u64().is_some_and(|value| value > 0));
+    assert!(
+        view["languages"]
+            .as_array()
+            .is_some_and(|value| !value.is_empty())
+    );
+    json!({"userAgent":view["userAgent"],"platform":view["platform"],"cores":view["cores"],"languages":view["languages"]})
+}
+
+fn assert_camoufox_reopen(
+    root: &std::path::Path,
+    script: &std::path::Path,
+    previous: &Value,
+    saved_identity: &[u8],
+) -> Result<(), Box<dyn std::error::Error>> {
+    eprintln!("Browser stage: Camoufox persisted identity and fresh-worker observed replay");
+    let (session, profile) =
+        admission::current(root, "a", "fixture-reopen", "fixture-host", None, 1000.0)?;
+    let mut command = Command::new(script);
+    command.env("NUMERA_ADAPTER_LOG_DIR", root.join("replay-logs"));
+    let mut adapter = launch::open(
+        session,
+        profile,
+        &mut command,
+        PreparedLaunch {
+            backend: "camoufox",
+            headless: true,
+            extra_args: &[],
+            cwd: root,
+            home: root,
+            country: None,
+            relay: None,
+            binary_options: Map::new(),
+        },
+        1000.0,
+    )?;
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let observed = adapter.call("inspect", Map::new(), Duration::from_secs(10))?;
+        assert_eq!(&camoufox_observation(&observed), previous);
+        assert!(
+            std::fs::read(root.join("user-data/a/.numera-effective-identity.json"))?
+                == saved_identity,
+            "Camoufox replay replaced its persisted identity"
+        );
+        Ok(())
+    })();
+    let settled = close_live_adapter(&mut adapter);
+    assert_eq!(
+        settled?,
+        Some(0),
+        "Camoufox replay fixture did not close normally"
+    );
+    result?;
+    assert!(matches!(claims::read(root, "a"), claims::Claim::Absent));
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires explicitly selected SDK and installed browser in the hosted live tier"]
 fn selected_sdk_opens_real_persistent_context_in_native_owned_tree()
@@ -144,6 +421,13 @@ fn selected_sdk_opens_real_persistent_context_in_native_owned_tree()
         })
         .collect();
     assert_eq!(selected.len(), if uses_page_script { 5 } else { 1 });
+    if uses_page_script {
+        let desktop = selected
+            .iter()
+            .find(|case| case["input"]["os"] == "windows")
+            .ok_or("Windows proxy fixture missing")?;
+        assert_https_proxy(&backend, &script, &desktop["input"])?;
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()?;
@@ -196,6 +480,7 @@ fn selected_sdk_opens_real_persistent_context_in_native_owned_tree()
                 return Err(error.into());
             }
         };
+        let mut camoufox_replay = None;
         let result = (|| -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(
                 claims::state(&claims::read(root, "a"), "fixture-host"),
@@ -210,6 +495,14 @@ fn selected_sdk_opens_real_persistent_context_in_native_owned_tree()
                 true
             );
             let view = adapter.call("inspect", Map::new(), Duration::from_secs(10))?;
+            if backend == "camoufox" {
+                // This is a selected-field fresh-worker check. It does not
+                // claim frame/worker coverage or a Manager process restart.
+                camoufox_replay = Some((
+                    camoufox_observation(&view),
+                    std::fs::read(root.join("user-data/a/.numera-effective-identity.json"))?,
+                ));
+            }
             for (expression, expected) in [
                 (
                     "() => 18446744073709551616n",
@@ -288,6 +581,10 @@ fn selected_sdk_opens_real_persistent_context_in_native_owned_tree()
                     site.finish()?;
                     eprintln!("Browser stage: loopback finished");
                 }
+            }
+            if fingerprint.os == "windows" {
+                eprintln!("Browser stage: authorized HTML snapshot and bounded refusal");
+                assert_html_snapshot(&mut adapter)?;
             }
             eprintln!("Browser stage: isolated cookie roundtrip");
             assert!(cookies::read(&mut adapter)?.is_empty());
@@ -438,6 +735,9 @@ fn selected_sdk_opens_real_persistent_context_in_native_owned_tree()
             !content.contains("[WARNING]"),
             "SDK configuration emitted a warning"
         );
+        if let Some((observed, saved)) = camoufox_replay {
+            assert_camoufox_reopen(root, &script, &observed, &saved)?;
+        }
         temporary.cleanup()?;
     }
     let temporary = common::TempDirectory::new("native-cookie-http-live")?;

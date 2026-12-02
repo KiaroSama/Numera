@@ -392,6 +392,7 @@ fn caller_bridge_controls() -> TestResult {
     clock_and_pool_caller_controls()?;
     capture_caller_controls()?;
     browser_receipt_caller_controls()?;
+    options_caller_controls()?;
     let root = root();
     let cases = history::Registry::read()?.cases()?;
     let config = cases
@@ -677,6 +678,95 @@ fn caller_bridge_controls() -> TestResult {
     );
     Ok(())
 }
+fn options_caller_controls() -> TestResult {
+    const OPTIONS: &str = "engine-rust/src/browser/options.rs";
+    const LAUNCH: &str = "engine-rust/src/browser/launch.rs";
+    let root = root();
+    let cases = history::Registry::read()?.cases()?;
+    let case = cases
+        .iter()
+        .find(|case| {
+            case.target == "browser_options_parity"
+                && case.test == "dns_options_match_original_whitespace_and_refusals"
+        })
+        .ok_or("Historical DNS options case missing")?;
+    assert_eq!(case.commit, "461eebcb6b580d8b399dde00e189b510c650f6f4");
+    let selected = ci::git(&root, &["show", &format!("{}:{OPTIONS}", case.commit)])?;
+    assert_eq!(
+        ci::sha(&selected),
+        "48f97356e1d6232fa5a84ab619d8bb7f7d9fc25f6b7f7623447339f5de488263"
+    );
+    assert_eq!(ci::sha(&selected), case.files[OPTIONS]);
+    let options_before = fs::read(root.join(OPTIONS))?;
+    let launch_before = fs::read(root.join(LAUNCH))?;
+    let bridges = ci::history_callers::additional(&root, case)?;
+    assert_eq!(bridges.len(), 1);
+    let (path, bridge) = &bridges[0];
+    assert_eq!(path, LAUNCH);
+    assert!(!case.files.contains_key(LAUNCH) && !case.companions.contains_key(LAUNCH));
+    assert_eq!(bridge.receipt["before_sha256"], ci::sha(&launch_before));
+    assert_eq!(bridge.receipt["after_sha256"], ci::sha(&bridge.bytes));
+    assert_eq!(
+        bridge.receipt["historical_source_sha256"],
+        ci::sha(&selected)
+    );
+    assert_eq!(bridge.receipt["historical_source_path"], OPTIONS);
+    assert_eq!(bridge.receipt["selected_primary_bytes_unchanged"], true);
+    assert_eq!(
+        bridge.receipt["included_source_sha256"],
+        "c7a5b494b0671e900b9ff84332849876b7695a5258585169a612984066239342"
+    );
+    assert_eq!(
+        bridge.receipt["included_source_sha256"],
+        ci::sha(&options_before)
+    );
+    assert_eq!(
+        String::from_utf8(bridge.bytes.clone())?,
+        String::from_utf8(launch_before.clone())?.replace(
+            "Some(driver) => options::build_registered(\n            &profile,\n            driver,",
+            "Some(driver) => options::build(\n            &profile,\n            driver.family().options_backend(),"
+        )
+    );
+    assert_eq!(
+        ci::sha(&bridge.bytes),
+        "eaa1f09b309bd2f9126da191f953b147dcbf3573da1ebf686b42706ed7ffba96"
+    );
+    assert_eq!(fs::read(root.join(OPTIONS))?, options_before);
+    assert_eq!(fs::read(root.join(LAUNCH))?, launch_before);
+    for damage in ["options", "wrapper", "launch"] {
+        let wrong = Temp::new("unknown-options-history-caller")?;
+        let mut options = options_before.clone();
+        let mut launch = launch_before.clone();
+        match damage {
+            "options" => options.extend_from_slice(b"\n// unreviewed"),
+            "wrapper" => {
+                let text = String::from_utf8(options)?;
+                let original = "driver.family().options_backend(),";
+                assert_eq!(text.matches(original).count(), 1);
+                options = text.replace(original, "\"playwright\",").into_bytes();
+            }
+            "launch" => launch.extend_from_slice(b"\n// unreviewed"),
+            _ => unreachable!(),
+        }
+        wrong.write(OPTIONS, &options)?;
+        wrong.write(LAUNCH, &launch)?;
+        let error = ci::history_callers::additional(&wrong.0, case)
+            .err()
+            .ok_or("Unreviewed options caller was accepted")?;
+        assert_eq!(
+            error.to_string(),
+            if damage == "launch" {
+                "Current caller changed; review historical ABI bridge"
+            } else {
+                "Registered options wrapper changed"
+            }
+        );
+    }
+    let mut overlap = case.clone();
+    overlap.files.insert(LAUNCH.into(), ci::sha(&launch_before));
+    assert!(ci::history_callers::additional(&root, &overlap).is_err());
+    Ok(())
+}
 fn capture_caller_controls() -> TestResult {
     const PRIMARY: &str = "engine-rust/src/ownership/capture.rs";
     const UNITS: &str = "engine-rust/src/ownership/capture_units.rs";
@@ -726,8 +816,9 @@ fn capture_caller_controls() -> TestResult {
     );
     assert_eq!(
         ci::sha(&bridges[1].1.bytes),
-        // The current adapter changed. Both historical pipe aliases remain exact.
-        "ecedb4287d3976e5feb7547f411a882defd1765faa279d72c8c7a5f6e2e7b90a"
+        // Sanitized identity migration changed the current caller only.
+        // Both historical pipe aliases and selected defect bytes remain exact.
+        "830074f129b5991773566b64541957f1d5a56ad5354a3ce43f68a6166addd854"
     );
     assert_eq!(fs::read(root.join(PRIMARY))?, primary_before);
     assert_eq!(ci::sha(&selected), case.files[PRIMARY]);

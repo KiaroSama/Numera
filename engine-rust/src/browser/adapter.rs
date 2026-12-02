@@ -761,6 +761,12 @@ impl Adapter {
                     "Browser SDK operation failed; SDK cleanup failed; inspect the sanitized adapter log",
                 ));
             }
+            if value["error"]["kind"] == "identity-migration" {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Stored Camoufox identity is incompatible with the selected runtime; inspect it with profiles identity show, then explicitly regenerate it with profiles identity regenerate before launching",
+                ));
+            }
             return Err(io::Error::other(
                 "Browser SDK operation failed; inspect the sanitized adapter log",
             ));

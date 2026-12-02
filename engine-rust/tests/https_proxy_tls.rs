@@ -1,5 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use numera_core::{
+    browser::options,
+    conversion,
     network::relay::{ProxyTransport, Relay},
     proxy::Proxy,
 };
@@ -8,10 +10,9 @@ use std::{io, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-const ROOT: &str = "MIIBXDCCAQOgAwIBAgIBATAKBggqhkjOPQQDAjArMSkwJwYDVQQDDCBOdW1lcmEgbG9vcGJhY2sgVExTIGZpeHR1cmUgcm9vdDAgFw0yMDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowKzEpMCcGA1UEAwwgTnVtZXJhIGxvb3BiYWNrIFRMUyBmaXh0dXJlIHJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATfx+pqSMS3Ega7d+JLGnAlhBGuPl8XyxJ6Fa2amz204Gr8/JQvZUF7bO7qz9tkFqy9GEgQPkrfdyOPuteSgSf2oxYwFDASBgNVHRMBAf8ECDAGAQH/AgEAMAoGCCqGSM49BAMCA0cAMEQCICvacPua7WBBWosEAIAcXA8teZAqJPeAUXDwpHxPG8iuAiBrSR7N1TrM/lbgeuoCldVaNX0lja3/sfKhcI8F0hjoFQ==";
-const LEAF: &str = "MIIBijCCAS+gAwIBAgIBAjAKBggqhkjOPQQDAjArMSkwJwYDVQQDDCBOdW1lcmEgbG9vcGJhY2sgVExTIGZpeHR1cmUgcm9vdDAgFw0yMDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowLDEqMCgGA1UEAwwhTnVtZXJhIGxvb3BiYWNrIFRMUyBmaXh0dXJlIHByb3h5MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEt9aEI8H486PTvqiimw8HO/MBVs6kJTnsn8AT90DEE7B+iBfbAFt0ckJBHnLQTpTIPZB9foiIgQU/HwiOaIAu/qNBMD8wDAYDVR0TAQH/BAIwADAaBgNVHREEEzARhwR/AAABgglsb2NhbGhvc3QwEwYDVR0lBAwwCgYIKwYBBQUHAwEwCgYIKoZIzj0EAwIDSQAwRgIhAI2UQHkWgI7OzsSh6rr88oegVl/N8YRQYWoSSErqZFocAiEAp/NoD1kI8priYU7IHhmBpmM91kXutqZODs+6k3g3Jvs=";
-// Public loopback-only fixture. This key has never protected a deployed service.
-const FIXTURE_KEY: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgt3+2wtOw+BKFEtP3O1izYCGspD0EHApKjIrgmb90I1GhRANCAAS31oQjwfjzo9O+qKKbDwc78wFWzqQlOeyfwBP3QMQTsH6IF9sAW3RyQkEectBOlMg9kH1+iIiBBT8fCI5ogC7+";
+#[path = "common/tls_proxy_material.rs"]
+mod tls_proxy_material;
+use tls_proxy_material::{FIXTURE_KEY, LEAF, ROOT};
 
 fn proxy(address: SocketAddr) -> io::Result<Proxy> {
     Proxy::from_record(
@@ -29,6 +30,75 @@ async fn exchange(relay: &Relay, target: &str) -> io::Result<String> {
     let mut response = String::new();
     tokio::time::timeout(Duration::from_secs(4), client.read_to_string(&mut response)).await??;
     Ok(response)
+}
+
+#[test]
+fn native_proxy_relay_survives_launch_option_translation() -> io::Result<()> {
+    let mut profile = conversion::to_engine(
+        &serde_json::json!({"id":"tls-launch", "name":"TLS launch", "os":"windows", "seed":42}),
+        1000.0,
+    )
+    .map_err(io::Error::other)?;
+    for (record, relayed) in [
+        (serde_json::json!({"server":"https://127.0.0.1:1"}), true),
+        (
+            serde_json::json!({"server":"https://127.0.0.1:1", "username":"fixture-user", "password":"fixture-password"}),
+            true,
+        ),
+        (
+            serde_json::json!({"server":"https://fixture-user:fixture-password@127.0.0.1:1"}),
+            true,
+        ),
+        (
+            serde_json::json!({"server":"http://fixture-user:fixture-password@127.0.0.1:1"}),
+            true,
+        ),
+        (
+            serde_json::json!({"server":"http://127.0.0.1:1", "username":"fixture-user", "password":"fixture-password"}),
+            true,
+        ),
+        (serde_json::json!({"server":"http://127.0.0.1:1"}), false),
+        (serde_json::json!({"server":"socks5://127.0.0.1:1"}), false),
+    ] {
+        profile.proxy = Some(Proxy::from_record(&record, false).map_err(io::Error::other)?);
+        let (_, mut relay) = numera_core::network::relay::proxy_transport(profile.proxy.as_ref())?;
+        assert_eq!(relay.is_some(), relayed);
+        let endpoint = relay.as_ref().map(Relay::url).transpose()?;
+        let expected = match endpoint.as_deref() {
+            Some(endpoint) => serde_json::json!({"server":endpoint}),
+            None => record.clone(),
+        };
+        for backend in ["playwright", "patchright", "camoufox", "cloak"] {
+            let launch = options::build(
+                &profile,
+                backend,
+                "fixture-profile",
+                true,
+                &[],
+                &[],
+                endpoint.as_deref(),
+            )?;
+            assert_eq!(
+                launch["proxy"], expected,
+                "{backend} must preserve the selected native proxy transport"
+            );
+            #[cfg(feature = "native-browser")]
+            if matches!(backend, "playwright" | "patchright") {
+                let prepared = numera_core::browser::sdk::persistent_options(
+                    launch.as_object().expect("Launch options object"),
+                )?;
+                let request = numera_core::browser::sdk::launch_request(
+                    backend,
+                    prepared.as_object().expect("Vendor options object"),
+                )?;
+                assert_eq!(request.options["proxy"], expected);
+            }
+        }
+        if let Some(relay) = &mut relay {
+            relay.close(Duration::from_secs(2))?;
+        }
+    }
+    Ok(())
 }
 
 #[test]

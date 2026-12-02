@@ -200,6 +200,105 @@ fn explicit_no_sandbox_switch_disables_the_vendor_sandbox_option() -> std::io::R
 }
 
 #[test]
+fn camoufox_capabilities_cover_requested_fields_without_claiming_observed_values() -> TestResult {
+    let temporary = fresh();
+    let mut profile = profile();
+    profile.engine = "camoufox".into();
+    profile.fingerprint.mac_address_mode = numera_core::models::MacAddressMode::Manual;
+    profile.fingerprint.mac_address = Some("02:00:00:00:00:01".into());
+    profile.fingerprint.device_name = Some("synthetic-desktop".into());
+    let requested = serde_json::to_value(&profile.fingerprint)?;
+    let report = serde_json::to_value(browser::options::backend_capability_report(
+        &profile, "camoufox",
+    )?)?;
+    for key in requested
+        .as_object()
+        .ok_or("Fingerprint is not an object")?
+        .keys()
+    {
+        assert!(
+            report["fields"].get(key).is_some(),
+            "Requested Camoufox fingerprint field {key} has no capability disposition"
+        );
+    }
+    for (status, fields) in [
+        ("applied", &["os"][..]),
+        (
+            "partial",
+            &[
+                "device",
+                "user_agent",
+                "platform",
+                "screen_width",
+                "screen_height",
+                "viewport_width",
+                "viewport_height",
+                "hardware_concurrency",
+                "webgl_vendor",
+                "webgl_renderer",
+                "locale",
+                "timezone",
+                "languages",
+                "is_mobile",
+                "seed",
+                "fonts",
+                "cameras",
+                "microphones",
+                "speakers",
+                "os_version",
+                "max_touch_points",
+                "device_pixel_ratio",
+            ][..],
+        ),
+        (
+            "unsupported",
+            &[
+                "ch_platform",
+                "chrome_version",
+                "device_memory",
+                "webrtc",
+                "canvas",
+                "audio",
+                "font_mode",
+                "geolocation",
+                "do_not_track",
+                "client_rects",
+                "webgl_image",
+                "media_mode",
+                "device_model",
+                "mac_address_mode",
+                "mac_address",
+                "device_name",
+            ][..],
+        ),
+    ] {
+        for field in fields {
+            let support = &report["fields"][field];
+            assert_eq!(support["status"], status, "Camoufox field {field}");
+            if status != "applied" {
+                assert!(
+                    support["reason"]
+                        .as_str()
+                        .is_some_and(|reason| !reason.is_empty())
+                );
+            }
+            assert!(support.get("effective_value").is_none());
+        }
+    }
+    assert_eq!(serde_json::to_value(&profile.fingerprint)?, requested);
+    ProfileRepo::new(temporary.path().into(), None).save(profile, 1000.0)?;
+    assert_eq!(
+        Http::new(temporary.path()).request(
+            "GET",
+            "/api/profiles/browser-source/capabilities",
+            Value::Null,
+        ),
+        report,
+    );
+    Ok(())
+}
+
+#[test]
 fn camoufox_reports_legacy_mobile_without_remapping_it() -> std::io::Result<()> {
     use browser::options::{backend_capability_report, build, validate_backend};
     let mut profile = profile();

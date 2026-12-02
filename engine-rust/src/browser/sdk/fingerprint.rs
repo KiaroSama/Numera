@@ -11,7 +11,8 @@ use std::{
     path::Path,
 };
 
-const ARCHIVE_SHA: &str = "6530b8322cdaa4ec042921c8d9a0369a0e6e0269ba636c01a7203e4a2f109936";
+pub(super) const ARCHIVE_SHA: &str =
+    "6530b8322cdaa4ec042921c8d9a0369a0e6e0269ba636c01a7203e4a2f109936";
 const DATA_SHA: &str = "9ce7d16630e91654e73988f7d37e8c99987c09b9c779a7bb9dc7ad6355dcc2f0";
 const LIMIT: usize = 256 * 1024 * 1024;
 const EMPTY: u32 = u32::MAX;

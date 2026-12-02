@@ -86,8 +86,13 @@ pub fn build(
         None => Value::Null,
         Some(proxy) => {
             let options = proxy.to_playwright();
-            if options.get("username").is_some() || options.get("password").is_some() {
-                json!({"server": relay.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Authenticated proxy requires a native relay endpoint"))?})
+            if let Some(relay) = relay {
+                json!({"server":relay})
+            } else if options.get("username").is_some() || options.get("password").is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Authenticated proxy requires a native relay endpoint",
+                ));
             } else {
                 options
             }

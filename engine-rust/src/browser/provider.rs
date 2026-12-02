@@ -70,7 +70,7 @@ pub fn backend_capability_report(
     } else {
         FieldSupport::Applied
     };
-    let fields = [
+    let mut fields: BTreeMap<String, FieldSupport> = [
         ("os", os_support),
         (
             "device",
@@ -114,6 +114,93 @@ pub fn backend_capability_report(
     .into_iter()
     .map(|(key, support)| (key.into(), support))
     .collect();
+    if firefox {
+        // These are launch capability dispositions. Effective values belong to
+        // the persisted identity and browser observations, not this report.
+        for (keys, reason) in [
+            (
+                &["platform", "os_version"][..],
+                "Camoufox derives these values from its generated Firefox identity; the requested values are not forwarded",
+            ),
+            (
+                &[
+                    "screen_width",
+                    "screen_height",
+                    "viewport_width",
+                    "viewport_height",
+                    "max_touch_points",
+                    "device_pixel_ratio",
+                ][..],
+                "Camoufox and Firefox determine desktop geometry and touch values; the requested values are not forwarded",
+            ),
+            (
+                &["hardware_concurrency"][..],
+                "Camoufox derives CPU count from its generated identity and host constraints; the requested count is not forwarded",
+            ),
+            (
+                &["webgl_vendor", "webgl_renderer"][..],
+                "Camoufox selects coherent WebGL values using its model and optional host probe; the requested values are not forwarded",
+            ),
+            (
+                &["languages"][..],
+                "Camoufox derives languages from its locale configuration; the requested language list is not forwarded",
+            ),
+            (
+                &["fonts"][..],
+                "Camoufox selects fonts from its own catalogs and host resources; the requested font list is not forwarded",
+            ),
+            (
+                &["cameras", "microphones", "speakers"][..],
+                "Camoufox generates media devices from its own catalog; the requested device counts are not forwarded",
+            ),
+            (
+                &["seed"][..],
+                "The profile seed is combined with a persisted random salt for Camoufox identity generation",
+            ),
+        ] {
+            for key in keys {
+                fields.insert((*key).into(), partial(reason));
+            }
+        }
+        for (keys, reason) in [
+            (
+                &["ch_platform", "chrome_version"][..],
+                "The Firefox backend does not apply requested Chromium version or client-hint metadata",
+            ),
+            (
+                &["device_memory", "device_model"][..],
+                "The Manager does not forward these requested device values to Camoufox",
+            ),
+            (
+                &[
+                    "webrtc",
+                    "canvas",
+                    "audio",
+                    "font_mode",
+                    "geolocation",
+                    "do_not_track",
+                    "client_rects",
+                    "webgl_image",
+                    "media_mode",
+                ][..],
+                "This Manager privacy or masking setting is not forwarded; Camoufox retains its own browser policy",
+            ),
+            (
+                &["mac_address_mode", "mac_address", "device_name"][..],
+                "The Manager does not apply these requested network-adapter or device-name settings to Camoufox",
+            ),
+        ] {
+            for key in keys {
+                fields.insert((*key).into(), unsupported(reason));
+            }
+        }
+        fields.insert("is_mobile".into(), if compatible {
+            partial("Camoufox accepts desktop profiles only; the mobile setting cannot enable mobile emulation")
+        } else {
+            unsupported("Camoufox does not emulate mobile devices")
+        });
+        fields.insert("timezone".into(), partial("The requested timezone is not forwarded; optional GeoIP or Firefox defaults determine it"));
+    }
     Ok(BackendCapabilityReport {
         engine_family: if firefox { "firefox" } else { "chromium" }.into(),
         requested_os: fp.os.clone(),

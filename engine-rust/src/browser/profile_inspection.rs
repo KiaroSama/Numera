@@ -86,8 +86,12 @@ pub(crate) fn identity(
     if OptionsFamily::builtin(&profile.engine) != Some(OptionsFamily::Camoufox) {
         return Ok(Value::Null);
     }
-    Ok(
-        serde_json::to_value(effective_identity::load_effective_identity(&directory, id)?)
-            .map_err(io::Error::other)?,
-    )
+    let record = effective_identity::load_effective_identity(&directory, id)?;
+    let reason = record.as_ref().and_then(|record| record.migration_reason());
+    let mut value = serde_json::to_value(record).map_err(io::Error::other)?;
+    if let Some(reason) = reason {
+        value["migration_status"] = "requires_migration".into();
+        value["migration_reason"] = reason.into();
+    }
+    Ok(value)
 }

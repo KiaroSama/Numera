@@ -2587,6 +2587,17 @@
           "updated_at": {
             "type": "integer",
             "minimum": 0
+          },
+          "migration_status": {
+            "type": "string",
+            "enum": [
+              "requires_migration"
+            ],
+            "description": "Present when the stored generator or engine/resource generation cannot be replayed. Launch also checks the selected runtime generation."
+          },
+          "migration_reason": {
+            "type": "string",
+            "description": "Action required before replaying an old or unsupported identity."
           }
         },
         "required": [

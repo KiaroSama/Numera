@@ -353,8 +353,11 @@ pub fn additional(root: &Path, case: &Case) -> Result<Vec<(String, Replacement)>
             "e0beb21a665fcf2dc5b560f06ac2d6e5b04057543c98db346c75bca954aad99b",
         )?;
         let options = fs::read(root.join("engine-rust/src/browser/options.rs"))?;
+        // The current builder now preserves every supplied native relay.
+        // Its registered-driver wrapper is unchanged; the selected historical
+        // options blob still supplies the complete build implementation.
         if super::sha(&options)
-            != "9d8f60ec952fb90b5811672ade866c0331e51de9a12a894868bbf98ba24c5557"
+            != "c7a5b494b0671e900b9ff84332849876b7695a5258585169a612984066239342"
         {
             return fail("Registered options wrapper changed");
         }
@@ -371,6 +374,8 @@ pub fn additional(root: &Path, case: &Case) -> Result<Vec<(String, Replacement)>
         replacement.receipt["historical_source_path"] = "engine-rust/src/browser/options.rs".into();
         replacement.receipt["included_source_sha256"] = super::sha(&options).into();
         replacement.receipt["included_source_path"] = "engine-rust/src/browser/options.rs".into();
+        replacement.receipt["selected_primary_bytes_unchanged"] = true.into();
+        replacement.receipt["reviewed_current_caller_change"] = "Only the current build implementation changed to preserve supplied native relay endpoints. The registered-driver wrapper and launch caller are byte-identical to the previously reviewed versions; the selected historical build implementation remains exact.".into();
         replacement.receipt["reason"] = "Inline only the exact current build_registered wrapper's call to build(...driver.family().options_backend()); every argument, option and ownership path stays unchanged.".into();
         result.push((path.into(), replacement));
     }

@@ -14,6 +14,44 @@ const SCHEMA: u32 = 1;
 const GENERATOR: &str = "camoufox-1";
 const MAX_BYTES: u64 = 1024 * 1024;
 
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct IdentityGeneration {
+    pub version: u32,
+    pub firefox_major: u32,
+    pub application_sha256: String,
+    pub properties_sha256: String,
+    pub catalog_sha256: String,
+    pub model_sha256: String,
+    pub font_configuration_sha256: String,
+    pub host_os: String,
+    pub host_arch: String,
+}
+
+impl IdentityGeneration {
+    fn valid(&self) -> bool {
+        self.version == 1
+            && (100..=999).contains(&self.firefox_major)
+            && [&self.host_os, &self.host_arch]
+                .iter()
+                .all(|value| !value.is_empty() && value.len() <= 32)
+            && [
+                &self.application_sha256,
+                &self.properties_sha256,
+                &self.catalog_sha256,
+                &self.model_sha256,
+                &self.font_configuration_sha256,
+            ]
+            .iter()
+            .all(|value| {
+                value.len() == 64
+                    && value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct EffectiveIdentityRecord {
     pub schema_version: u32,
@@ -25,6 +63,28 @@ pub struct EffectiveIdentityRecord {
     pub resolved_fields: Map<String, Value>,
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+impl EffectiveIdentityRecord {
+    fn generation(&self) -> Option<IdentityGeneration> {
+        serde_json::from_value(self.resolved_fields.get("generation")?.clone())
+            .ok()
+            .filter(IdentityGeneration::valid)
+    }
+
+    pub(crate) fn migration_reason(&self) -> Option<&'static str> {
+        if self.generator_version != GENERATOR {
+            Some(
+                "Stored Camoufox identity generator is unsupported; regenerate its effective identity before launching",
+            )
+        } else if self.generation().is_none() {
+            Some(
+                "Stored Camoufox identity has no supported engine/resource generation; regenerate its effective identity before launching",
+            )
+        } else {
+            None
+        }
+    }
 }
 
 impl std::fmt::Debug for EffectiveIdentityRecord {
@@ -46,6 +106,27 @@ struct Stored {
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(feature = "native-browser")]
+#[derive(Debug)]
+pub(crate) struct IdentityMigrationRequired(&'static str);
+
+#[cfg(feature = "native-browser")]
+impl std::fmt::Display for IdentityMigrationRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+#[cfg(feature = "native-browser")]
+impl std::error::Error for IdentityMigrationRequired {}
+
+#[cfg(feature = "native-browser")]
+pub(crate) fn migration_required(message: &'static str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        IdentityMigrationRequired(message),
+    )
 }
 
 fn linked(metadata: &fs::Metadata) -> bool {
@@ -189,6 +270,21 @@ impl IdentityPreparation {
             .as_ref()
             .filter(|stored| stored.pending_salt.is_none())
             .map(|stored| &stored.record)
+    }
+
+    #[cfg(feature = "native-browser")]
+    pub(crate) fn require_generation(&self, generation: &IdentityGeneration) -> io::Result<()> {
+        if let Some(record) = self.replay() {
+            if let Some(reason) = record.migration_reason() {
+                return Err(migration_required(reason));
+            }
+            if record.generation().as_ref() != Some(generation) {
+                return Err(migration_required(
+                    "Camoufox engine, identity resources, or host platform changed; regenerate the effective identity before launching",
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn generator_seed(&self) -> u64 {
