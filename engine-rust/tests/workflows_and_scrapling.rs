@@ -19,8 +19,16 @@ fn aggregate_outcome_and_exit_codes_follow_observed_results() {
         (vec![Failed, Failed], Failed, 1),
         (vec![Succeeded, Failed], Partial, 3),
         (vec![Succeeded, OutcomeUnknown], OutcomeUnknown, 4),
+        (vec![OutcomeUnknown, Succeeded], OutcomeUnknown, 4),
+        (vec![Failed, OutcomeUnknown], OutcomeUnknown, 4),
         (vec![Succeeded, Cancelled], Cancelled, 130),
         (vec![Cancelled, OutcomeUnknown], OutcomeUnknown, 4),
+        (vec![OutcomeUnknown, Cancelled], OutcomeUnknown, 4),
+        (
+            vec![Succeeded, Cancelled, OutcomeUnknown],
+            OutcomeUnknown,
+            4,
+        ),
     ] {
         let actual = WorkflowOutcome::aggregate(outcomes);
         assert_eq!(actual, expected);
@@ -328,6 +336,134 @@ fn extraction_pages_cdp_refusal_and_support_contract_are_typed()
         assert_eq!(support["wallets"].as_array().ok_or("Wallets missing")?.len(), 8);
         Ok::<_, Box<dyn std::error::Error>>(())
     })?;
+    area.cleanup()?;
+    Ok(())
+}
+
+#[cfg(feature = "native-product")]
+#[test]
+fn legacy_candidate_results_agree_across_cli_http_mcp_and_restart()
+-> Result<(), Box<dyn std::error::Error>> {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use numera_core::ownership::capture::{self, Limits};
+    use serde_json::Value;
+    use std::{process::Command, time::Duration};
+    use tower::ServiceExt;
+
+    let mut area = Staging::new(&std::env::temp_dir(), "candidate-result-surfaces-")?;
+    let root = area.path()?;
+    let now = numera_core::native_entry::now()?;
+    let directory = root.join("product-workflow-runs");
+    fs::create_dir_all(&directory)?;
+    let candidate: Value =
+        serde_json::from_str(include_str!("fixtures/product-workflow-pr135-inline.json"))?;
+    for (id, age, consent) in [
+        ("live", 60.0, true),
+        ("expired", 86_460.0, true),
+        ("unsupported", 60.0, false),
+    ] {
+        let mut document = candidate.clone();
+        document["run_id"] = json!(id);
+        document["started_at"] = json!(now - age);
+        document["finished_at"] = json!(now - age + 0.5);
+        document["retain_results"] = json!(consent);
+        fs::write(
+            directory.join(format!("{id}.json")),
+            serde_json::to_vec(&document)?,
+        )?;
+    }
+    let unsupported = fs::read(directory.join("unsupported.json"))?;
+    let cli = |args: &[&str]| -> Result<(i32, Value), Box<dyn std::error::Error>> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_numera-engine"));
+        command
+            .arg("--data-dir")
+            .arg(root)
+            .args(args)
+            .arg("--json")
+            .env("NUMERA_LOG_DIR", root.join("logs"))
+            .env_remove("NUMERA_PASSWORD")
+            .env_remove("NUMERA_API_URL")
+            .env_remove("NUMERA_NATIVE_SUPERVISE")
+            .env_remove("NUMERA_NATIVE_JOB_GATE");
+        let output = capture::run(
+            &mut command,
+            Limits {
+                wall: Duration::from_secs(15),
+                idle: Duration::from_secs(15),
+                bytes: 64 * 1024,
+                cleanup: Duration::from_secs(3),
+            },
+        )?;
+        Ok((output.exit, serde_json::from_slice(&output.stdout)?))
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    for _ in 0..2 {
+        runtime.block_on(async {
+            let app = numera_core::http::application::router(root.into(), "test-token", "", None, "fixture-host", Default::default()).await?;
+            let request = |method, path: &str, value: Value| Request::builder().method(method).uri(path)
+                .header("authorization", "Bearer test-token").header("content-type", "application/json")
+                .body(Body::from(value.to_string()));
+            let response = app.clone().oneshot(request("GET", "/api/workflows/runs", Value::Null)?).await?;
+            assert_eq!(response.status(), 200);
+            let history: Value = serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await?)?;
+            assert!(history["runs"].as_array().ok_or("Run history missing")?.iter().all(|run| run["artifacts"] == json!([])));
+            let (exit, cli_history) = cli(&["workflow", "runs"])?;
+            assert_eq!(exit, 0);
+            assert_eq!(cli_history, history);
+            for (id, status, code) in [("live", 200, None), ("expired", 410, Some("result_expired")), ("unsupported", 404, Some("result_unavailable"))] {
+                for export in [false, true] {
+                    let operation = if export { "export" } else { "results" };
+                    let path = format!("/api/workflows/runs/{id}/{operation}");
+                    let response = app.clone().oneshot(request(
+                        if export { "POST" } else { "GET" }, &path,
+                        if export { json!({"format":"csv"}) } else { Value::Null },
+                    )?).await?;
+                    assert_eq!(response.status().as_u16(), status, "{id}/{operation}");
+                    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await?)?;
+                    let arguments = if export { json!({"run_id":id,"format":"csv"}) } else { json!({"run_id":id}) };
+                    let tool = if export { "workflow_export" } else { "workflow_results" };
+                    let mcp = app.clone().oneshot(request("POST", "/api/mcp", json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":arguments}}))?).await?;
+                    let mcp: Value = serde_json::from_slice(&to_bytes(mcp.into_body(), 64 * 1024).await?)?;
+                    let mut args = vec!["workflow", operation, id];
+                    if export { args.extend(["--format", "csv"]); }
+                    let (exit, cli_body) = cli(&args)?;
+                    assert_eq!(exit, i32::from(code.is_some()));
+                    assert_eq!(mcp["result"]["isError"], code.is_some());
+                    assert_eq!(mcp["result"]["_meta"]["exitCode"], exit);
+                    if let Some(code) = code {
+                        assert_eq!(body["code"], code);
+                        assert_eq!(cli_body["code"], code);
+                        assert_eq!(mcp["result"]["structuredContent"]["code"], code);
+                    } else {
+                        assert_eq!(cli_body, body);
+                        assert_eq!(mcp["result"]["structuredContent"], body);
+                        if export {
+                            assert_eq!(body["count"], 1);
+                            assert!(body["content"].as_str().ok_or("CSV content missing")?.contains("\"70646afdab3e\",1,"));
+                        } else {
+                            assert_eq!(body["expires_at"], now - 60.0 + 86_400.0);
+                            assert_eq!(body["artifacts"][0]["step_index"], 1);
+                            assert_eq!(body["artifacts"][0]["result"]["rows"], json!([["selected-one", "selected-two"]]));
+                            assert!(body["artifacts"][0].get("page_ref").is_none());
+                        }
+                    }
+                }
+            }
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })?;
+    }
+    assert_eq!(fs::read(directory.join("unsupported.json"))?, unsupported);
+    assert!(!root.join("product-workflow-results/expired.json").exists());
+    assert!(
+        !root
+            .join("product-workflow-results/unsupported.json")
+            .exists()
+    );
     area.cleanup()?;
     Ok(())
 }

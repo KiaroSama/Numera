@@ -51,6 +51,11 @@ path = "tests/browser_adapter_protocol.rs"
 required-features = ["native-browser", "test-support"]
 
 [[test]]
+name = "browser_rpc_correlation"
+path = "tests/browser_rpc_correlation.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "camoufox_identity_replay"
 path = "tests/camoufox_identity_replay.rs"
 required-features = ["native-browser", "native-product", "test-support"]

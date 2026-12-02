@@ -817,7 +817,7 @@ fn capture_caller_controls() -> TestResult {
     );
     assert_eq!(
         ci::sha(&bridges[1].1.bytes),
-        "9d731917ae833729c6f3afe21987f04c2dbe7a8310292de42a89ad4cf96cdcf3"
+        "61ad4f2c8c23f4f4fa39e91027b798a560e50517fc51c4c7d67c7fb2d89b2553"
     );
     assert_eq!(fs::read(root.join(PRIMARY))?, primary_before);
     assert_eq!(ci::sha(&selected), case.files[PRIMARY]);

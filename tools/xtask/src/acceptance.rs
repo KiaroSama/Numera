@@ -1,5 +1,6 @@
 //! Native acceptance commands share bounded process, HTTP and retained-evidence
-//! boundaries with the source regression tests. No interpreter is invoked.
+//! boundaries with the source regression tests. Optional parser acceptance uses
+//! the production installer rather than constructing a runtime fixture.
 use crate::ci::{self, Result, fail};
 use numera_core::ownership::{capture::Pipe, tree::OwnedTree, unit_report};
 use serde_json::{Value, json};
@@ -12,6 +13,8 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+#[path = "acceptance_scrapling.rs"]
+pub mod scrapling;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutePhase {
@@ -280,7 +283,21 @@ pub fn request(
     token: Option<&str>,
     body: Option<&Value>,
 ) -> Result<Response> {
-    let end = Instant::now() + Duration::from_secs(2);
+    request_within(port, method, path, token, body, Duration::from_secs(2))
+}
+
+pub fn request_within(
+    port: u16,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<&Value>,
+    budget: Duration,
+) -> Result<Response> {
+    if budget.is_zero() || budget > Duration::from_secs(60) {
+        return fail("HTTP acceptance requires a positive budget no longer than sixty seconds");
+    }
+    let end = Instant::now() + budget;
     if !["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"].contains(&method)
         || !path.starts_with('/')
         || path.chars().any(|c| c.is_control() || c == ' ')
@@ -297,9 +314,9 @@ pub fn request(
         })
         .transpose()?;
     let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2))?;
+    let mut stream = TcpStream::connect_timeout(&address, budget.min(Duration::from_secs(2)))?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(budget.min(Duration::from_secs(2))))?;
     let mut headers =
         format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
     if let Some(token) = token {
@@ -717,6 +734,14 @@ pub fn run(candidate: &Path, path: &Path) -> Result<Value> {
 }
 pub fn command(args: &[std::ffi::OsString]) -> Result<()> {
     match args.first().and_then(|s| s.to_str()) {
+        Some("scrapling") if args.len() == 5 => {
+            return scrapling::run(
+                Path::new(&args[1]),
+                Path::new(&args[2]),
+                &args[3].to_string_lossy(),
+                Path::new(&args[4]),
+            );
+        }
         Some("owned-run") if args.len() >= 6 && args[4] == "--" => {
             let wall = args[2].to_string_lossy().parse::<f64>()?;
             let idle = args[3].to_string_lossy().parse::<f64>()?;

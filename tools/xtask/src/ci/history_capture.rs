@@ -167,8 +167,8 @@ pub(super) fn additional(root: &Path, case: &Case) -> Result<Vec<(String, Replac
         root,
         case,
         ADAPTER,
-        // RPC and page helpers moved; the capture pipe aliases are unchanged.
-        "a8cf673b9d1c38c02a7b010d15afbdbc753731ef0b23fa3c4b65702499f0bc1a",
+        // The pending RPC reply is bounded; the capture pipe aliases are unchanged.
+        "1155f10b738803d8a5bbc543be30fb593e94904753277bfca151f56fc08a55fa",
     )?;
     let mut adapter = caller_replacement(
         case,
@@ -187,7 +187,7 @@ pub(super) fn additional(root: &Path, case: &Case) -> Result<Vec<(String, Replac
         ],
     )?;
     if super::sha(&adapter.bytes)
-        != "9d731917ae833729c6f3afe21987f04c2dbe7a8310292de42a89ad4cf96cdcf3"
+        != "61ad4f2c8c23f4f4fa39e91027b798a560e50517fc51c4c7d67c7fb2d89b2553"
     {
         return fail("Historical capture pipe alias differs from its actual proof");
     }
@@ -196,7 +196,7 @@ pub(super) fn additional(root: &Path, case: &Case) -> Result<Vec<(String, Replac
         replacement.receipt["selected_primary_bytes_unchanged"] = true.into();
         replacement.receipt["caller_only_current_green_probe_sha256"] =
             "a7b104c8ab212a471a8fe64be3712e3f4507e724f97d458ecf64d97fc59b1924".into();
-        replacement.receipt["reviewed_current_caller_change"] = "The current adapter moves RPC and page helpers into adapter_rpc.rs and adapter_pages.rs. The two pipe aliases, Units bridge and selected historical capture bytes are unchanged. The green-probe digest identifies the original proof; this revision has not rerun it.".into();
+        replacement.receipt["reviewed_current_caller_change"] = "The current adapter retains at most one accepted RPC reply across timeouts and settles it before the next submission. The two pipe aliases, Units bridge and selected historical capture bytes are unchanged. The green-probe digest identifies the original proof; this revision has not rerun it.".into();
         replacement.receipt["reason"] = "The exact direct-capture target and fixture compiler call original run/run_controlled. Only later unselected observer adapters are unavailable; the pipe alias is the same capture_pipe::Pipe enum. Preserve limits, cancellation, mandatory receipt settlement and actual retained producer ownership; synthesize no observations.".into();
         replacement.receipt["secondary_diagnostic_limitation"] = "Old Failure has no context API. If capture and receipt settlement both fail, the original capture error remains fatal and Units Drop retains the unsettled receipt; secondary error attachment and modern before-EOF settlement are not claimed for this exact historical graph.".into();
     }

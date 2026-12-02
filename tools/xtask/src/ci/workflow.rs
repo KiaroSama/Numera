@@ -2,6 +2,9 @@
 use super::{Result, fail};
 use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path};
+#[path = "workflow_parser.rs"]
+mod parser;
+pub use parser::parser_verification;
 pub fn parse(text: &str) -> Result<Value> {
     let value: serde_yaml::Value = serde_yaml::from_str(text)?;
     Ok(serde_json::to_value(value)?)
@@ -438,6 +441,12 @@ pub fn coverage(root: &Path) -> Result<()> {
         root.join(".github/workflows/native-ci.yml"),
     )?)?;
     native_automatic(&native)?;
+    parser_verification(
+        &native,
+        &parse(&fs::read_to_string(
+            root.join(".github/workflows/scrapling-parser.yml"),
+        )?)?,
+    )?;
     native_failure_evidence(&native)?;
     native_functional_fixture(&native)?;
     super::history::workflow_contract(&native)?;

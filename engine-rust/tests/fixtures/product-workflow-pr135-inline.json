@@ -1,0 +1,45 @@
+{
+  "run_id": "cd41c253ed63c7898b65ed0b3e7f9d63",
+  "workflow_id": "extract",
+  "workflow_revision": 2,
+  "mode": "extract",
+  "retain_results": true,
+  "status": "completed",
+  "outcome": "succeeded",
+  "started_at": 1796167177.0527885,
+  "finished_at": 1796167177.1881292,
+  "cancelled": false,
+  "per_profile_results": [
+    {
+      "profile_id": "70646afdab3e",
+      "outcome": "succeeded",
+      "steps": [
+        {
+          "step": 1,
+          "outcome": "succeeded",
+          "status": "succeeded",
+          "matches": 2,
+          "truncated": false,
+          "artifact_index": 0
+        }
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "profile_id": "70646afdab3e",
+      "step": 1,
+      "origin": "https://example.org",
+      "selector": "p::text",
+      "result": {
+        "schema_version": 1,
+        "job_id": "18f557355a72072042e76025f54e9059",
+        "status": "succeeded",
+        "rows": [["selected-one", "selected-two"]],
+        "warnings": [],
+        "truncated": false,
+        "runtime_version": "0.5.1"
+      }
+    }
+  ]
+}

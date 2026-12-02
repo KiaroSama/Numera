@@ -487,7 +487,8 @@ pub(crate) fn fleet(
         }
     };
     let mut results = Vec::with_capacity(ids.len());
-    let (mut succeeded, mut failed, mut unknown, mut interrupted) = (0, 0, 0, false);
+    let mut outcomes = Vec::with_capacity(ids.len());
+    let (mut succeeded, mut failed, mut unknown) = (0, 0, 0);
     let deadline = Instant::now() + BUDGET;
     for id in ids {
         let result = (|| -> Result<(), RepoError> {
@@ -571,31 +572,20 @@ pub(crate) fn fleet(
             }
             Ok(())
         })();
-        match &result {
-            Ok(()) => succeeded += 1,
-            Err(RepoError::Io(error)) => match WorkflowOutcome::io(error) {
-                WorkflowOutcome::OutcomeUnknown => unknown += 1,
-                WorkflowOutcome::Cancelled => {
-                    interrupted = true;
-                    failed += 1;
-                }
-                _ => failed += 1,
-            },
-            Err(_) => failed += 1,
+        let outcome = match &result {
+            Ok(()) => WorkflowOutcome::Succeeded,
+            Err(RepoError::Io(error)) => WorkflowOutcome::io(error),
+            Err(_) => WorkflowOutcome::Failed,
+        };
+        match outcome {
+            WorkflowOutcome::Succeeded => succeeded += 1,
+            WorkflowOutcome::OutcomeUnknown => unknown += 1,
+            _ => failed += 1,
         }
+        outcomes.push(outcome);
         results.push(json!({"profile_id":id,"ok":result.is_ok(),"error":result.err().map(|e| e.to_string())}));
     }
-    let outcome = if interrupted {
-        WorkflowOutcome::Cancelled
-    } else if succeeded == ids.len() {
-        WorkflowOutcome::Succeeded
-    } else if succeeded != 0 {
-        WorkflowOutcome::Partial
-    } else if unknown != 0 {
-        WorkflowOutcome::OutcomeUnknown
-    } else {
-        WorkflowOutcome::Failed
-    };
+    let outcome = WorkflowOutcome::aggregate(outcomes);
     Ok(
         json!({"action":action,"outcome":outcome,"exit_code":outcome.exit_code(),
         "summary":{"total":ids.len(),"succeeded":succeeded,"failed":failed,"unknown":unknown},"results":results}),

@@ -1,17 +1,11 @@
 name: Optional Scrapling parser verification
 
 on:
-  push:
-    branches: ['**']
-  pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
 
 jobs:
   parser:

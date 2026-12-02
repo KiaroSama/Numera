@@ -202,28 +202,42 @@ impl ProductStore<'_> {
     pub fn runs(&self) -> io::Result<Vec<ProductWorkflowRun>> {
         let mut runs: Vec<_> = list(&self.0.join("product-workflow-runs"))?
             .into_iter()
-            .map(|id| self.load_run(&id))
+            .map(|id| self.load_run(&id).map(results::summary))
             .collect::<io::Result<_>>()?;
         runs.sort_by(|a, b| b.started_at.total_cmp(&a.started_at));
         Ok(runs)
     }
 
     pub(super) fn load_run(&self, id: &str) -> io::Result<ProductWorkflowRun> {
+        self.load_run_at(id, crate::native_entry::now()?)
+    }
+
+    fn load_run_at(&self, id: &str, now: f64) -> io::Result<ProductWorkflowRun> {
         let path = self.run_path(id)?;
         let mut run: ProductWorkflowRun = read(&path)?;
         if run.run_id != id {
             return Err(invalid("Run identifier does not match its file"));
         }
-        if run.status == RunStatus::Running
-            && crate::native_entry::now()? - run.started_at > BUDGET.as_secs_f64() + 30.0
-        {
+        if !run.artifacts.is_empty() {
+            let lock = DataLock::for_file(&path)?;
+            let _guard = lock.acquire(Duration::from_secs(2))?;
+            let document: Value = read(&path)?;
+            run = serde_json::from_value(document.clone())?;
+            if run.run_id != id {
+                return Err(invalid("Run identifier does not match its file"));
+            }
+            let retained = self.path("product-workflow-results", id)?;
+            results::migrate(&path, &retained, document, &mut run, now)?;
+            return Ok(run);
+        }
+        if run.status == RunStatus::Running && now - run.started_at > BUDGET.as_secs_f64() + 30.0 {
             let lock = DataLock::for_file(&path)?;
             if let Ok(_guard) = lock.acquire(Duration::ZERO) {
                 run = read(&path)?;
                 if run.status == RunStatus::Running {
                     run.status = RunStatus::Completed;
                     run.outcome = Some(WorkflowOutcome::OutcomeUnknown);
-                    run.finished_at = Some(crate::native_entry::now()?);
+                    run.finished_at = Some(now);
                     write(&path, &run)?;
                 }
             }
@@ -238,9 +252,11 @@ impl ProductStore<'_> {
         let mut run = self.load_run(id)?;
         if run.status == RunStatus::Running {
             run.cancelled = true;
-            write(&path, &run)?;
+            let mut document: Value = read(&path)?;
+            document["cancelled"] = json!(true);
+            write(&path, &document)?;
         }
-        Ok(run)
+        Ok(results::summary(run))
     }
 
     pub(crate) fn execute(

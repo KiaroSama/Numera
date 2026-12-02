@@ -17,6 +17,7 @@
   "browser_options_parity",
   "browser_owned_exec",
   "browser_resources_parity",
+  "browser_rpc_correlation",
   "browser_startup_parity",
   "browser_update_receipts",
   "bulk_parity",

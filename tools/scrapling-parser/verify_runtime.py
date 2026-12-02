@@ -234,13 +234,34 @@ def verify(args, report):
             ("base-href-links", '<base href="/folder/"><a href="child">web</a><a href="file:///secret">file</a>', ["a::text"], 1024, False, "succeeded", [["web", "file"]], False),
             ("adaptive-css", "<p>Alpha</p>", ["p::text"], 1024, False, "succeeded", [["Alpha"]], False),
             ("match-count-bound", "<p>Alpha</p>" * 201, ["p::text"], 32768, False, "succeeded", [["Alpha"] * 200], True),
+            ("malformed-link-between-valid", '<p>Alpha</p><a href="/first">one</a><a href="http://[bad">broken</a><a href="/last">two</a>', ["p::text"], 1024, False, "succeeded", [["Alpha"]], False),
+            ("malformed-base", '<base href="http://[bad"><p>Alpha</p><a href="/good">one</a>', ["p::text"], 1024, False, "succeeded", [["Alpha"]], False),
+            ("invalid-port-link", '<p>Alpha</p><a href="https://example.test:bad/path">bad</a><a href="/good">one</a>', ["p::text"], 1024, False, "succeeded", [["Alpha"]], False),
+            ("whitespace-scalars", "   ", ["count(//p)", "boolean(//p)", "string(//p)"], 1024, False, "succeeded", [["0.0"], ["false"], [""]], False),
+            ("comment-scalars", "<!-- no elements -->", ["count(//p)", "boolean(//p)", "string(//p)"], 1024, False, "succeeded", [["0.0"], ["false"], [""]], False),
+            ("doctype-scalars", "<!DOCTYPE html>", ["count(//p)", "boolean(//p)", "string(//p)"], 1024, False, "succeeded", [["0.0"], ["false"], [""]], False),
+            ("false-empty-scalars", "<main><p></p></main>", ["boolean(//missing)", "string(//p)", "count(//missing)"], 1024, False, "succeeded", [["false"], [""], ["0.0"]], False),
+            ("link-count-bound", "<p>Alpha</p>" + "".join(f'<a href="/{index}">x</a>' for index in range(129)), ["p::text"], 32768, False, "succeeded", [["Alpha"]], True),
+            ("fragment-scalar-context", '<main id="readable"><p>A</p></main>', ["xpath=name(.)", "string(./@id)", "count(./p)"], 1024, False, "succeeded", [["main"], ["readable"], ["1.0"]], False),
+            ("comment-scalar-preservation", "<html><body><!-- retained comment --><p>A</p></body></html>", ["count(//comment())", "boolean(//comment())"], 1024, False, "succeeded", [["1.0"], ["true"]], False),
+            ("hostless-base", '<base href="https://:443/folder/"><p>Alpha</p><a href="child">one</a>', ["p::text"], 1024, False, "succeeded", [["Alpha"]], False),
+            ("credential-links", '<p>Alpha</p><a href="https://name:secret@example.test/private">credentials</a><a href="https://@example.test/empty">empty userinfo</a><a href="/good">one</a>', ["p::text"], 1024, False, "succeeded", [["Alpha"]], False),
         ]
+        expected_links = {
+            "base-href-links": ["https://example.test/folder/child"],
+            "malformed-link-between-valid": ["https://example.test/first", "https://example.test/last"],
+            "malformed-base": ["https://example.test/good"],
+            "invalid-port-link": ["https://example.test/good"],
+            "link-count-bound": [f"https://example.test/{index}" for index in range(128)],
+            "hostless-base": ["https://example.test/original/child"],
+            "credential-links": ["https://example.test/good"],
+        }
         report["worker_cases"] = []
         for name, html, selectors, maximum, prior_truncation, status, rows, truncated in cases:
             job_id = f"parser-ci-{name}"
             request = {"schema_version": 1, "job_id": job_id, "html_snapshot": html,
                        "selectors": selectors, "max_bytes": maximum, "truncated": prior_truncation}
-            if name == "base-href-links":
+            if name in expected_links:
                 request.update(base_url="https://example.test/original/", extract_links=True)
             if name == "adaptive-css":
                 request.update(adaptive=True, base_url="https://example.test/")
@@ -255,9 +276,10 @@ def verify(args, report):
                     and result["runtime_version"] == EXPECTED_VERSION, f"{name}: worker correlation/version mismatch")
             require(result["status"] == status and result["rows"] == rows and result["truncated"] is truncated,
                     f"{name}: worker did not meet its bounded extraction contract")
-            require(result["links"] == (["https://example.test/folder/child"] if name == "base-href-links" else []),
+            require(result["links"] == expected_links.get(name, []),
                     f"{name}: unexpected links")
-            total = sum(len(item.encode("utf-8")) for row in result["rows"] for item in row)
+            total = (sum(len(item.encode("utf-8")) for row in result["rows"] for item in row)
+                     + sum(len(link.encode("utf-8")) for link in result["links"]))
             require(total <= maximum and all(len(row) <= 200 for row in result["rows"]), f"{name}: worker exceeded its output limits")
             require(result["warnings"] == (["Invalid CSS or XPath selector"] if status == "invalid_selector" else []),
                     f"{name}: unexpected worker warning")

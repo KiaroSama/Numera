@@ -94,7 +94,12 @@ fn fleet_reports_success_partial_failure_and_bad_counts_across_surfaces() -> Tes
     let temporary = common::TempDirectory::new("fleet-outcomes")?;
     let root = temporary.path();
     let seen = root.join("fleet-requests.json");
-    let adapter = fixture::executable(&root.join("fleet-sdk"), "fleet", json!({"seen":seen}))?;
+    let confirmed_seen = root.join("fleet-confirmed-requests.json");
+    let adapter = fixture::executable(
+        &root.join("fleet-sdk"),
+        "fleet",
+        json!({"seen":seen,"confirmed_profile":"confirmed","confirmed_seen":confirmed_seen}),
+    )?;
     let mut server = Server::start(Options {
         root: root.into(),
         address: "127.0.0.1:0".parse()?,
@@ -219,7 +224,7 @@ fn fleet_reports_success_partial_failure_and_bad_counts_across_surfaces() -> Tes
     let (_, response) = client.post(&endpoint, "/api/mcp", &request)?;
     assert_tool(&response["result"], &unknown, 4);
     assert_stdio(root, &endpoint, &request, &unknown, 4)?;
-    let operations: Vec<Value> = serde_json::from_slice(&std::fs::read(seen)?)?;
+    let operations: Vec<Value> = serde_json::from_slice(&std::fs::read(&seen)?)?;
     assert_eq!(
         operations
             .iter()
@@ -228,12 +233,89 @@ fn fleet_reports_success_partial_failure_and_bad_counts_across_surfaces() -> Tes
         4,
         "Each transport must submit the uncertain operation exactly once"
     );
+    let confirmed = numera_core::conversion::to_engine(
+        &json!({"id":"confirmed","name":"Confirmed","seed":43,"engine":"playwright"}),
+        now,
+    )?;
+    repo.save(confirmed, now)?;
+    assert_eq!(
+        client
+            .post(
+                &endpoint,
+                "/api/fleet/start",
+                &json!({"profile_ids":["confirmed"]})
+            )?
+            .1["exit_code"],
+        0
+    );
+    let traces = [seen.as_path(), confirmed_seen.as_path()];
+    assert_eq!(navigation_counts(traces)?, [4, 0]);
+    for ids in [["owned", "confirmed"], ["confirmed", "owned"]] {
+        let arguments =
+            json!({"action":"navigate","profile_ids":ids,"url":"http://127.0.0.1:9/fixture"});
+        let before = navigation_counts(traces)?;
+        let (status, mixed) = client.post(&endpoint, "/api/fleet/sync", &arguments)?;
+        assert_navigation_delta(traces, before, "HTTP", &ids)?;
+        assert_eq!(status, 200);
+        assert_eq!(
+            mixed["outcome"], "outcome_unknown",
+            "A confirmed sibling must not hide an uncertain external action: {mixed}"
+        );
+        assert_eq!(mixed["exit_code"], 4);
+        assert_eq!(
+            mixed["summary"],
+            json!({"total":2,"succeeded":1,"failed":0,"unknown":1})
+        );
+        assert_eq!(
+            mixed["results"],
+            json!(ids.map(|id| {
+                if id == "owned" {
+                    json!({"profile_id":id,"ok":false,"error":"Fixture did not confirm navigation"})
+                } else {
+                    json!({"profile_id":id,"ok":true,"error":null})
+                }
+            }))
+        );
+        let args = [
+            "fleet",
+            "sync",
+            "--action",
+            "navigate",
+            "--profile",
+            ids[0],
+            "--profile",
+            ids[1],
+            "--url",
+            "http://127.0.0.1:9/fixture",
+        ];
+        for json_output in [false, true] {
+            let before = navigation_counts(traces)?;
+            let actual = cli(root, &endpoint, &args, json_output)?;
+            assert_navigation_delta(
+                traces,
+                before,
+                if json_output { "JSON CLI" } else { "human CLI" },
+                &ids,
+            )?;
+            assert_eq!(actual.exit, 4);
+            assert_eq!(serde_json::from_slice::<Value>(&actual.stdout)?, mixed);
+        }
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fleet_sync","arguments":arguments}});
+        let before = navigation_counts(traces)?;
+        let (status, response) = client.post(&endpoint, "/api/mcp", &request)?;
+        assert_navigation_delta(traces, before, "HTTP MCP", &ids)?;
+        assert_eq!(status, 200);
+        assert_tool(&response["result"], &mixed, 4);
+        let before = navigation_counts(traces)?;
+        assert_stdio(root, &endpoint, &request, &mixed, 4)?;
+        assert_navigation_delta(traces, before, "stdio MCP", &ids)?;
+    }
     assert_eq!(
         client
             .post(
                 &endpoint,
                 "/api/fleet/stop",
-                &json!({"profile_ids":["owned"]})
+                &json!({"profile_ids":["owned", "confirmed"]})
             )?
             .1["exit_code"],
         0
@@ -243,6 +325,36 @@ fn fleet_reports_success_partial_failure_and_bad_counts_across_surfaces() -> Tes
     server.stop(BUDGET)?;
     drop(server);
     temporary.cleanup()?;
+    Ok(())
+}
+
+fn navigation_counts(paths: [&Path; 2]) -> std::io::Result<[usize; 2]> {
+    let mut counts = [0; 2];
+    for (index, path) in paths.into_iter().enumerate() {
+        let operations: Vec<Value> =
+            serde_json::from_slice(&std::fs::read(path)?).map_err(std::io::Error::other)?;
+        counts[index] = operations
+            .iter()
+            .filter(|entry| entry["operation"] == "page-action")
+            .count();
+    }
+    Ok(counts)
+}
+
+fn assert_navigation_delta(
+    paths: [&Path; 2],
+    before: [usize; 2],
+    transport: &str,
+    order: &[&str; 2],
+) -> TestResult {
+    let after = navigation_counts(paths)?;
+    for (index, profile) in ["owned", "confirmed"].into_iter().enumerate() {
+        assert_eq!(
+            after[index],
+            before[index] + 1,
+            "{transport} must submit exactly one action for {profile} in order {order:?}"
+        );
+    }
     Ok(())
 }
 

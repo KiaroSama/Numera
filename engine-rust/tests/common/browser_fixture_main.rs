@@ -193,9 +193,62 @@ fn attach(
     });
     Ok((stop, thread))
 }
+fn reply_correlation(config: &Value) -> io::Result<()> {
+    let root = Path::new(
+        config["root"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("Fixture root missing"))?,
+    );
+    let mut seen = Vec::new();
+    for line in io::stdin().lock().lines() {
+        let request: Value = serde_json::from_str(&line?)?;
+        let op = request["operation"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("Missing operation"))?;
+        let id = request["id"]
+            .as_u64()
+            .ok_or_else(|| io::Error::other("Missing request ID"))?;
+        seen.push(op.to_owned());
+        fs::write(root.join("seen.json"), serde_json::to_vec(&seen)?)?;
+        if op == "html-snapshot" {
+            wait(&root.join("release"))?;
+        }
+        if op == "list-pages" && config["hold_list"] == true {
+            wait(&root.join("release-list"))?;
+        }
+        let mut reply = json!({"protocol":1,"id":id,"ok":true,"result":{"operation":op,"marker":request["marker"]}});
+        if op == "html-snapshot" {
+            match config["late_reply"].as_str() {
+                Some("missing-result") => {
+                    reply.as_object_mut().unwrap().remove("result");
+                }
+                Some("missing-error") => reply = json!({"protocol":1,"id":id,"ok":false}),
+                Some("future") => reply["id"] = json!(id + 1),
+                Some("old") => reply["id"] = json!(id - 1),
+                Some("operation-error") => {
+                    reply = json!({"protocol":1,"id":id,"ok":false,"error":{"kind":"sdk"}})
+                }
+                _ => {}
+            }
+        }
+        emit(&reply)?;
+        if op == "html-snapshot" && config["late_reply"] == "duplicate" {
+            emit(&reply)?;
+        }
+        if op == "hello" && config["hold_reads"] == true {
+            wait(&root.join("release"))?;
+        }
+        if op == "close" {
+            break;
+        }
+    }
+    Ok(())
+}
 fn rpc(mode: &str, config: Value) -> io::Result<()> {
     let mut seen = Vec::<Value>::new();
     let mut tab = 0;
+    let mut fleet_confirmed = false;
+    let mut fleet_opened = false;
     let mut server = None;
     let mut registered_child: Option<std::process::Child> = None;
     let mut rows = io::stdin().lock().lines();
@@ -275,6 +328,11 @@ fn rpc(mode: &str, config: Value) -> io::Result<()> {
                 config.get("metadata").cloned().unwrap_or_else(||json!({"backends":{"playwright":{"installed":true},"patchright":{"installed":true},"camoufox":{"installed":true},"cloak":{"installed":true}}}))
             }
             "open" => {
+                if mode == "fleet" {
+                    fleet_confirmed = config["confirmed_profile"].is_string()
+                        && request["page_scope"]["profile_id"] == config["confirmed_profile"];
+                    fleet_opened = true;
+                }
                 if mode == "registered" {
                     let root = Path::new(
                         config["root"]
@@ -371,7 +429,11 @@ fn rpc(mode: &str, config: Value) -> io::Result<()> {
             }
             "page-action" if mode == "fleet" => {
                 seen.push(json!({"operation":operation,"action":request["action"]}));
-                json!({"error":"Fixture did not confirm navigation","timed_out":true})
+                if fleet_confirmed {
+                    json!({"navigated":true})
+                } else {
+                    json!({"error":"Fixture did not confirm navigation","timed_out":true})
+                }
             }
             "mouse" => {
                 seen.push(json!({"operation":request["action"],"x":request["x"],"y":request["y"]}));
@@ -395,7 +457,18 @@ fn rpc(mode: &str, config: Value) -> io::Result<()> {
             }
             _ => json!({}),
         };
-        write(companion(&config, "seen", "seen").as_deref(), &json!(seen))?;
+        let seen_path = if mode == "fleet" && config["confirmed_seen"].is_string() {
+            if !fleet_opened {
+                None
+            } else if fleet_confirmed {
+                present(&config, "confirmed_seen")
+            } else {
+                companion(&config, "seen", "seen")
+            }
+        } else {
+            companion(&config, "seen", "seen")
+        };
+        write(seen_path.as_deref(), &json!(seen))?;
         emit(&json!({"protocol":1,"id":request["id"],"ok":ok,"result":result}))?;
         if operation == "close" {
             if let Some(ack) = present(&config, "ack") {
@@ -497,6 +570,9 @@ fn main() -> io::Result<()> {
             }
         }
         return Ok(());
+    }
+    if mode == "reply-correlation" {
+        return reply_correlation(&config);
     }
     rpc(&mode, config)
 }

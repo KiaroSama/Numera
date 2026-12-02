@@ -284,7 +284,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 10 build/xtask-unit.log -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --bin numera-xtask -- --test-threads=2 --color=never
-      - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 900 --idle 180 -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --test dependency_update_regressions -- --test-threads=2 --color=never
+      - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 900 --idle 180 -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --test dependency_update_regressions --test scrapling_workflow_regressions --test scrapling_live_acceptance_regressions -- --test-threads=2 --color=never
       - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 900 --idle 180 -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --test signing_inventory_regressions -- --test-threads=2 --color=never
       - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 643 build/source-ci.log -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --test source_ci -- --test-threads=2 --color=never
       - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 123 build/source-acceptance.log -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --test source_acceptance -- --test-threads=2 --color=never
@@ -401,6 +401,19 @@ jobs:
         uses: ./.github/actions/native-candidate-acceptance
         with:
           engine: ${{ matrix.engine }}
+      - name: Provision the reviewed bootstrap for production parser installation
+        id: parser-python
+        if: matrix.engine != 'cloak' || env.CLOAKBROWSER_LICENSE_KEY != ''
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Require installed parser reload and actual owned-page extraction
+        if: matrix.engine != 'cloak' || env.CLOAKBROWSER_LICENSE_KEY != ''
+        shell: bash
+        env:
+          NUMERA_SCRAPLING_PYTHON: ${{ steps.parser-python.outputs.python-path }}
+        run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 600 --idle 330 -- cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci acceptance scrapling "$NUMERA_NATIVE_ENGINE" "$RUNNER_TEMP/native-scrapling-acceptance" "${{ matrix.engine }}" "build/parser-live-${{ matrix.engine }}.json"
       - name: Preserve complete selected backend evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -410,6 +423,8 @@ jobs:
             .ci-work/logs/ci-owned_*.log
             build/selected-sdk.log
             build/selected-sdk.stderr.log
+            build/parser-live-*.json
+            build/parser-live-logs/*.log
             build/logs/camoufox-runtime_*.log
             build/native-candidate/entry-performance.json
             build/native-candidate/browser-performance.json
@@ -495,6 +510,8 @@ jobs:
 
   dashboard:
     uses: ./.github/workflows/dashboard.yml
+  scrapling-parser:
+    uses: ./.github/workflows/scrapling-parser.yml
   docker:
     needs: coverage
     uses: ./.github/workflows/container.yml
@@ -515,7 +532,7 @@ jobs:
   required:
     name: Required native verification
     if: ${{ !cancelled() }}
-    needs: [build, coverage, static, functional, live, history, secrets, dashboard, docker, desktop-contracts, codeql, dependencies]
+    needs: [build, coverage, static, functional, live, history, secrets, dashboard, scrapling-parser, docker, desktop-contracts, codeql, dependencies]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

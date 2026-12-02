@@ -1,12 +1,18 @@
 """Extract bounded results from authorized HTML or a selected owned Chromium page."""
 import json
+import logging
 import re
 import sys
+import time
 from importlib.metadata import version
 from urllib.parse import urljoin, urlsplit
 
+from lxml import etree as lxml_etree
 from lxml import html as lxml_html
 from scrapling.parser import Selector
+
+
+LOG = logging.getLogger('scrapling-worker')
 
 
 SNAPSHOT = r"""({origin, limit}) => {
@@ -51,18 +57,33 @@ def cdp_snapshot(request):
 def page_links(selector, base_url):
     base = selector.css('base[href]::attr(href)').get()
     if base:
-        base_url = urljoin(base_url or '', base)
+        try:
+            candidate = urljoin(base_url or '', base)
+            # Parsing the port is deliberately eager: urlsplit itself accepts invalid ports.
+            parsed_base = urlsplit(candidate)
+            _ = parsed_base.port
+            if parsed_base.scheme in ('http', 'https') and not parsed_base.hostname:
+                raise ValueError('HTTP base URL has no hostname')
+            base_url = candidate
+        except ValueError:
+            LOG.warning('Ignoring a malformed page base URL')
+    invalid = 0
     for anchor in selector.css('a[href]::attr(href), area[href]::attr(href)'):
         href = anchor.get()
         if not href:
             continue
-        link = urljoin(base_url or '', href)
         try:
+            link = urljoin(base_url or '', href)
             parsed = urlsplit(link)
-            if parsed.scheme in ('http', 'https') and parsed.hostname and not (parsed.username or parsed.password):
+            _ = parsed.port
+            if (parsed.scheme in ('http', 'https') and parsed.hostname
+                    and parsed.username is None and parsed.password is None):
                 yield link
         except ValueError:
+            invalid += 1
             continue
+    if invalid:
+        LOG.warning('Ignored %d malformed page links', invalid)
 
 
 def extract(request):
@@ -85,6 +106,7 @@ def extract(request):
     selector = Selector(html or "<html></html>", url=base_url, adaptive=adaptive,
                         storage_args={'storage_file': 'adaptive.db'} if adaptive else None)
     remaining = min(request['max_bytes'], 32768)
+    xpath_tree = None
     try:
         for expression in request['selectors']:
             if expression.startswith('xpath='):
@@ -93,8 +115,14 @@ def extract(request):
             else:
                 xpath = expression.startswith(('/', './', '(')) or bool(re.match(r'(?:string|count|boolean|number|normalize-space)\s*\(', expression))
             if xpath:
-                tree = lxml_html.fromstring(html or '<html></html>')
-                found = tree.xpath(expression, smart_strings=False)
+                if xpath_tree is None:
+                    try:
+                        # Keep the existing fragment context and comments for scalar XPath.
+                        xpath_tree = lxml_html.fromstring(html or '<html></html>')
+                    except lxml_etree.ParserError:
+                        # Only rootless input needs Scrapling's normalized empty document.
+                        xpath_tree = lxml_html.fromstring(selector.html_content)
+                found = xpath_tree.xpath(expression, smart_strings=False)
                 if isinstance(found, list):
                     matches = (node.get() for node in selector.xpath(expression, adaptive=adaptive, auto_save=adaptive))
                 else:
@@ -119,19 +147,36 @@ def extract(request):
                 remaining -= len(data)
             result['rows'].append(row)
         if request.get('extract_links'):
-            for link in dict.fromkeys(page_links(selector, base_url)):
+            seen_links = set()
+            for link in page_links(selector, base_url):
+                if link in seen_links:
+                    continue
                 size = len(link.encode('utf-8'))
                 if len(result['links']) >= 128 or size > remaining:
                     result['truncated'] = True
                     break
+                seen_links.add(link)
                 result['links'].append(link)
                 remaining -= size
     except Exception:
+        LOG.warning('Rejected an invalid CSS or XPath selector')
         result.update(status='invalid_selector', rows=[], links=[], warnings=['Invalid CSS or XPath selector'])
+    LOG.debug('Completed extraction with %d selector rows and %d links',
+              len(result['rows']), len(result['links']))
     return result
 
 
 if __name__ == '__main__':
-    with open(sys.argv[1], encoding='utf-8') as source:
-        request = json.load(source)
-    print(json.dumps(extract(request), ensure_ascii=True, separators=(',', ':')))
+    logging.Formatter.converter = time.gmtime
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s UTC %(levelname)s %(message)s')
+    try:
+        LOG.info('Starting bounded extraction worker')
+        with open(sys.argv[1], encoding='utf-8') as source:
+            request = json.load(source)
+        result = extract(request)
+        print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
+        LOG.info('Finished bounded extraction worker with status %s', result['status'])
+    except Exception as error:
+        # Exception text can contain selected page content, paths or connection information.
+        LOG.error('Extraction worker failed with %s', type(error).__name__)
+        raise SystemExit(1) from None
