@@ -1,8 +1,10 @@
 //! Engine startup, data-root selection and native lifetime ownership.
+#[cfg(test)]
+use std::io::Write;
 use std::{
     collections::VecDeque,
-    io::{BufRead, BufReader, Read, Write},
-    net::{SocketAddr, TcpListener, TcpStream},
+    io::{BufRead, BufReader, Read},
+    net::TcpListener,
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
@@ -401,32 +403,41 @@ pub(crate) fn wait_healthy(handle: &tauri::AppHandle, port: u16) -> Result<(), S
     ))
 }
 
-/// One HTTP/1.0 GET, by hand. A 200 alone is not proof -- something else could
-/// own the port -- so the body has to be Numera's own health payload.
+/// A bounded loopback HTTP/1.0 GET. Readiness requires a complete successful
+/// Numera JSON response, not a service marker in unrelated response text.
 fn healthy(port: u16) -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut sock) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+    let Ok(client) = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_millis(500))
+        .timeout(Duration::from_secs(2))
+        .build()
+    else {
         return false;
     };
-    let _ = sock.set_read_timeout(Some(Duration::from_millis(2000)));
     // `/api/ready`, not `/api/health`: health is behind the token, so an engine
     // with one configured answered 401 and the shell decided it had failed to
     // start - leaving no way to reach the screen that asks for the token.
-    let req =
-        format!("GET /api/ready HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    if sock.write_all(req.as_bytes()).is_err() {
+    let Ok(response) = client
+        .get(format!("http://127.0.0.1:{port}/api/ready"))
+        .version(reqwest::Version::HTTP_10)
+        .header(reqwest::header::CONNECTION, "close")
+        .send()
+    else {
+        return false;
+    };
+    const LIMIT: u64 = 64 * 1024;
+    if response.status() != reqwest::StatusCode::OK
+        || response.content_length().is_some_and(|size| size > LIMIT)
+    {
         return false;
     }
     let mut body = Vec::new();
-    let _ = sock.take(64 * 1024).read_to_end(&mut body);
-    let text = String::from_utf8_lossy(&body);
-    let status_ok = text
-        .lines()
-        .next()
-        .is_some_and(|line| line.starts_with("HTTP/1.") && line.contains(" 200 "));
-    // Identify the service too: something else answering 200 on this port is
-    // not our engine, and treating it as ready would point the window at it.
-    status_ok && text.contains("\"service\":\"numera-browser\"")
+    if response.take(LIMIT + 1).read_to_end(&mut body).is_err() || body.len() as u64 > LIMIT {
+        return false;
+    }
+    serde_json::from_slice::<serde_json::Value>(&body)
+        .is_ok_and(|value| value["ok"] == true && value["service"] == "numera-browser")
 }
 /// Drain the engine's stderr on its own thread. Piping without reading would
 /// wedge the engine once the pipe buffer filled; keeping every line would grow
