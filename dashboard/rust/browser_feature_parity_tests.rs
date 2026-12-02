@@ -188,6 +188,46 @@ async fn camoufox_editor_refuses_android_and_regenerates_stored_identity_on_conf
 }
 
 #[wasm_bindgen_test]
+async fn missing_scrapling_bootstrap_can_be_retried_only_after_explicit_confirmation() {
+    let mut engine = Engine::default();
+    engine.parity.scrapling["active_version"] = Value::Null;
+    engine.parity.scrapling["installed_version"] = Value::Null;
+    engine.parity.scrapling["health"] = json!("missing");
+    engine.parity.scrapling["available"] = json!(false);
+    engine.parity.scrapling["progress"] = json!("blocked");
+    engine.parity.scrapling["latest_upstream_version"] = json!("0.5.2");
+    engine.parity.scrapling["blocked_candidates"] = json!(["0.5.2"]);
+    engine.parity.scrapling["compatibility_reason"] =
+        json!("Install a supported Python interpreter and retry");
+    let h = mount(engine, false).await;
+    click("[data-action=nav][data-id=engines]").await;
+    until(|| visible().contains("Install a supported Python interpreter and retry")).await;
+    assert!(exists("[data-action=scrapling-apply]:not([disabled])"));
+    click("[data-action=scrapling-apply]").await;
+    assert!(visible().contains("Repair Scrapling"));
+    assert!(
+        !h.engine
+            .borrow()
+            .calls
+            .iter()
+            .any(|call| { call.path == "/api/integrations/scrapling/updates/apply" })
+    );
+    click("[data-action=confirm]").await;
+    until(|| visible().contains("healthy")).await;
+    assert_eq!(
+        h.engine
+            .borrow()
+            .calls
+            .iter()
+            .filter(|call| {
+                call.method == "POST" && call.path == "/api/integrations/scrapling/updates/apply"
+            })
+            .count(),
+        1
+    );
+}
+
+#[wasm_bindgen_test]
 async fn scrapling_repairs_the_runtime_and_submits_chromium_page_controls() {
     let mut engine = Engine::default();
     engine.profiles[0]["status"] = json!("running");

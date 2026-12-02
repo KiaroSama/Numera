@@ -55,6 +55,12 @@ the desktop app. The MCP bridge panel shows the local
 command without copying any credentials. Supply a valid API token separately
 when connecting from another client.
 
+In Engines, a missing or broken Scrapling runtime offers **Repair runtime**.
+After resolving a reported local prerequisite, confirm Repair to retry the
+reviewed runtime. Prerequisite guidance stays visible after later metadata
+checks, and Repair is disabled while an installation is in progress. The engine
+revalidates the reviewed package before activation.
+
 The original 195-case inventory is retained in
 [`tests/vitest-case-inventory.json`](tests/vitest-case-inventory.json), with the
 original suite, case description, parameters, source hash, test kind and Rust test

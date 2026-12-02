@@ -100,3 +100,29 @@ pub fn process_metadata(
 pub fn candidate(body: &Value) -> Result<reqwest::Url, &'static str> {
     super::candidate(body)
 }
+
+pub fn verify_bootstrap(output: io::Result<Vec<u8>>) -> io::Result<()> {
+    install::verify_bootstrap(output)
+}
+
+pub fn apply_with(
+    root: &Path,
+    automatic: bool,
+    cancelled: impl FnMut() -> bool,
+    fetch: impl FnMut(&str, usize) -> io::Result<Vec<u8>>,
+    install: impl FnOnce(
+        &Path,
+        &reqwest::Url,
+        &mut dyn FnMut() -> bool,
+    ) -> io::Result<(RuntimeEntry, Staging)>,
+    mut parser_check: impl FnMut(&Path, &mut dyn FnMut() -> bool) -> io::Result<()>,
+) -> io::Result<Value> {
+    super::install_if_with(
+        root,
+        automatic,
+        cancelled,
+        fetch,
+        install,
+        |runtime, cancelled| parser_check(&runtime.python, cancelled),
+    )
+}

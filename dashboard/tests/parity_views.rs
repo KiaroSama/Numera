@@ -247,6 +247,68 @@ fn incompatible_scrapling_release_remains_visible_with_installation_disabled() {
 }
 
 #[test]
+fn missing_scrapling_runtime_offers_explicit_repair_after_bootstrap_failures() {
+    for progress in ["failed", "blocked", "interrupted", "unavailable"] {
+        let app = App {
+            mode: "live".into(),
+            view: "engines".into(),
+            scrapling: Ok(json!({
+                "schema_version":1,"enabled":true,"available":false,
+                "health":"missing","installed_version":null,"active_version":null,
+                "latest_upstream_version":"0.5.2","known_good_version":null,
+                "auto_update":false,"blocked_candidates":["0.5.2"],"progress":progress,
+                "compatibility_reason":"Could not verify upstream Scrapling metadata",
+                "prerequisite_failure":"Install a supported Python interpreter and retry"
+            })),
+            ..App::default()
+        };
+        let html = render::view(&app);
+        let repair = html
+            .split("data-action=\"scrapling-apply\"")
+            .nth(1)
+            .expect("Runtime recovery action")
+            .split("</button>")
+            .next()
+            .expect("Runtime recovery button");
+        assert!(
+            !repair.contains("disabled"),
+            "Recovery blocked for {progress}"
+        );
+        assert!(repair.contains("Repair runtime"));
+        assert!(html.contains("Install a supported Python interpreter and retry"));
+    }
+}
+
+#[test]
+fn scrapling_repair_cannot_overlap_installation_or_enable_a_disabled_integration() {
+    for health in ["missing", "broken"] {
+        for (enabled, progress) in [(true, "installing"), (false, "failed")] {
+            let app = App {
+                mode: "live".into(),
+                view: "engines".into(),
+                scrapling: Ok(json!({
+                    "enabled":enabled,"available":false,"health":health,
+                    "active_version":null,"progress":progress,"auto_update":false
+                })),
+                ..App::default()
+            };
+            let html = render::view(&app);
+            let repair = html
+                .split("data-action=\"scrapling-apply\"")
+                .nth(1)
+                .expect("Runtime recovery action")
+                .split('>')
+                .next()
+                .expect("Runtime recovery button");
+            assert!(
+                repair.contains("disabled"),
+                "Recovery admitted for {health}/{progress}"
+            );
+        }
+    }
+}
+
+#[test]
 fn scrapling_renders_selected_pages_and_limits_cdp_to_chromium_engines() {
     let mut app = App {
         mode: "live".into(),

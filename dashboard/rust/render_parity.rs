@@ -57,6 +57,13 @@ pub(super) fn integrations(a: &App) -> String {
                 if !status["progress"].is_null() {
                     metadata(&mut out, status, &[("progress", "Update progress")]);
                 }
+                if !s(status, "prerequisite_failure").is_empty() {
+                    metadata(
+                        &mut out,
+                        status,
+                        &[("prerequisite_failure", "Local prerequisite")],
+                    );
+                }
                 let capabilities = &status["capabilities"];
                 metadata(
                     &mut out,
@@ -67,9 +74,9 @@ pub(super) fn integrations(a: &App) -> String {
                     ],
                 );
                 let enabled = status["enabled"] != false;
-                let broken = status["health"] == "broken";
+                let repair = matches!(s(status, "health"), "missing" | "broken");
                 let active = enabled
-                    && !broken
+                    && !repair
                     && status["available"] != false
                     && !s(status, "active_version").is_empty();
                 let latest = s(status, "latest_upstream_version");
@@ -85,12 +92,14 @@ pub(super) fn integrations(a: &App) -> String {
                 out.push_str(&action(
                     "scrapling-apply",
                     "",
-                    if broken {
+                    if repair {
                         "Repair runtime"
                     } else {
                         "Update now"
                     },
-                    a.busy || !(updates_allowed || enabled && broken),
+                    a.busy
+                        || status["progress"] == "installing"
+                        || !(updates_allowed || enabled && repair),
                 ));
                 if let Some(on) = status["auto_update"].as_bool() {
                     out.push_str(&action(

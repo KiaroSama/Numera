@@ -211,6 +211,8 @@ impl Application<'_> {
                 | "update"
                 | "capabilities"
                 | "scrapling"
+                | "extract"
+                | "support"
         ) || (command == "engines"
             && args.get("engines_command").and_then(Value::as_str) == Some("status"))
         {

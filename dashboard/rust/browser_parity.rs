@@ -347,7 +347,7 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
             let repair = a
                 .scrapling
                 .as_ref()
-                .is_ok_and(|status| status["health"] == "broken");
+                .is_ok_and(|status| matches!(s(status, "health"), "missing" | "broken"));
             confirm(
                 "scrapling-apply",
                 vec![],
@@ -356,7 +356,7 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
                 } else {
                     "Update Scrapling"
                 },
-                "The engine will download and verify the runtime before activating it.",
+                "The engine will recheck the reviewed runtime and verify its download before activating it.",
                 if repair {
                     "Repair runtime"
                 } else {

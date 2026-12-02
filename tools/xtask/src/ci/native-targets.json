@@ -54,6 +54,7 @@
   "extension_packages_parity",
   "extension_resources_parity",
   "extension_routes_parity",
+  "extraction_failure_contract",
   "fingerprint_routes_parity",
   "finite_browser_lifecycle",
   "first_run_failure",

@@ -20,6 +20,10 @@ use std::{
 };
 
 const NETWORK_BUDGET: Duration = Duration::from_secs(12);
+const PYTHON_PREREQUISITE: &str = concat!(
+    "Scrapling requires working 64-bit CPython 3.11-3.15 on Windows or Linux; ",
+    "set NUMERA_SCRAPLING_PYTHON to a supported interpreter with venv support, then retry manually"
+);
 
 pub(super) fn install(
     root: &Path,
@@ -65,19 +69,20 @@ pub(super) fn install(
         },
         PathBuf::from,
     );
-    provenance::verify_bootstrap(&run_output(
+    verify_bootstrap(run_output(
         scrapling::python(&python)
             .args(["-c", provenance::INSPECT, "--bootstrap"])
             .current_dir(input),
         &mut cancelled,
-    )?)?;
+    ))?;
     run(
         scrapling::python(&python)
             .args(["-m", "venv"])
             .arg(path)
             .current_dir(input),
         &mut cancelled,
-    )?;
+    )
+    .map_err(prerequisite)?;
     let executable = interpreter(path);
     run(
         scrapling::python(&executable)
@@ -145,6 +150,38 @@ pub(super) fn install(
         },
         candidate,
     ))
+}
+
+pub(super) fn verify_bootstrap(output: io::Result<Vec<u8>>) -> io::Result<()> {
+    output
+        .and_then(|output| provenance::verify_bootstrap(&output))
+        .map_err(prerequisite)
+}
+
+#[derive(Debug)]
+struct PythonPrerequisite;
+
+impl std::fmt::Display for PythonPrerequisite {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(PYTHON_PREREQUISITE)
+    }
+}
+
+impl std::error::Error for PythonPrerequisite {}
+
+fn prerequisite(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::Interrupted {
+        error
+    } else {
+        io::Error::new(error.kind(), PythonPrerequisite)
+    }
+}
+
+pub(super) fn prerequisite_failure(error: &io::Error) -> Option<&'static str> {
+    error
+        .get_ref()?
+        .downcast_ref::<PythonPrerequisite>()
+        .map(|_| PYTHON_PREREQUISITE)
 }
 
 pub(super) fn parser_check(

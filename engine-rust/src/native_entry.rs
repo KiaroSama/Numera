@@ -631,12 +631,11 @@ pub fn dispatch(
                     Ok(value.exit)
                 } else {
                     if !output.json_mode()
-                        && (matches!(operation, "support" | "extract")
-                            || (operation == "workflow"
-                                && matches!(
-                                    args.get("workflow_command").and_then(Value::as_str),
-                                    Some("results" | "export")
-                                )))
+                        && operation == "workflow"
+                        && matches!(
+                            args.get("workflow_command").and_then(Value::as_str),
+                            Some("results" | "export")
+                        )
                     {
                         output.say(&serde_json::to_string_pretty(&value.payload)?, None)?;
                     }
