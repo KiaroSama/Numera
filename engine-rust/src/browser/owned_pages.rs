@@ -88,6 +88,8 @@ pub enum Failure {
     SessionMissing,
     SessionStale,
     OriginDenied,
+    HttpPolicyDenied,
+    HttpFetchFailed,
     RuntimeInvalid,
     Timeout,
     ProfileBusy,
@@ -106,6 +108,8 @@ impl Failure {
         let kind = match self {
             Self::SessionMissing | Self::ProfileBusy => io::ErrorKind::WouldBlock,
             Self::Timeout => io::ErrorKind::TimedOut,
+            Self::HttpPolicyDenied => io::ErrorKind::PermissionDenied,
+            Self::HttpFetchFailed => io::ErrorKind::Other,
             _ => io::ErrorKind::InvalidInput,
         };
         io::Error::new(kind, self)
@@ -130,6 +134,8 @@ impl fmt::Display for Failure {
             Self::SessionMissing => "Open the profile in this service before extracting its pages",
             Self::SessionStale => "The page reference belongs to an earlier or different session",
             Self::OriginDenied => "The page is outside the authorized origin",
+            Self::HttpPolicyDenied => "Isolated HTTP requires a public, unicast destination",
+            Self::HttpFetchFailed => "Isolated HTTP could not retrieve a successful UTF-8 response",
             Self::RuntimeInvalid => "The extraction runtime returned no trustworthy result",
             Self::Timeout => "The extraction deadline expired",
             Self::ProfileBusy => "The profile is busy with another operation",

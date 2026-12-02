@@ -3387,10 +3387,13 @@
       },
       "NativeExtractionFailure": {
         "type": "string",
+        "description": "origin_denied rejects a URL outside the authorized origin or carrying credentials or a fragment. http_policy_denied rejects a non-public or multicast isolated HTTP destination. http_fetch_failed covers DNS, connection, HTTP status and response encoding failures. timeout retains outcome_unknown; HTTP failures do not invalidate the parser runtime.",
         "enum": [
           "session_missing",
           "session_stale",
           "origin_denied",
+          "http_policy_denied",
+          "http_fetch_failed",
           "runtime_invalid",
           "timeout",
           "profile_busy",

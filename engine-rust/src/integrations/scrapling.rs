@@ -2,8 +2,8 @@
 use super::{
     scrapling_updates::{self, Runtime},
     worker_protocol::{
-        ExtractMode, ExtractRequest, ExtractResult, ExtractStatus, MAX_OUTPUT, ParserRequest,
-        SCHEMA_VERSION,
+        ExtractMode, ExtractRequest, ExtractResult, ExtractStatus, Failure, MAX_OUTPUT,
+        ParserRequest, SCHEMA_VERSION,
     },
 };
 use crate::{
@@ -26,7 +26,7 @@ pub(crate) fn extract(
     mut request: ExtractRequest,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<ExtractResult, RepoError> {
-    use super::worker_protocol::{CdpRequest, Failure, safe_base_url};
+    use super::worker_protocol::{CdpRequest, safe_base_url};
     let authorized = request.validate()?;
     let origin = authorized.origin().ascii_serialization();
     let job_id = request.job_id.take().map_or_else(super::id, Ok)?;
@@ -231,7 +231,6 @@ pub(crate) fn extract(
 }
 
 fn failed(mut result: ExtractResult, failure: super::worker_protocol::Failure) -> ExtractResult {
-    use super::worker_protocol::Failure;
     result.status = if failure == Failure::Timeout {
         ExtractStatus::OutcomeUnknown
     } else {
@@ -360,73 +359,260 @@ pub(super) const fn limits(wall: Duration, bytes: usize) -> Limits {
     }
 }
 
+fn isolated_destination(address: std::net::IpAddr) -> bool {
+    // The retained global-address helper also classifies multicast as global.
+    // An isolated HTTP connection requires a public unicast destination.
+    let multicast = address.is_multicast()
+        || match address {
+            std::net::IpAddr::V6(ip) => ip.to_ipv4_mapped().is_some_and(|ip| ip.is_multicast()),
+            std::net::IpAddr::V4(_) => false,
+        };
+    !multicast && crate::network::public_ip::is_global(address)
+}
+
+fn isolated_addresses(addresses: &[std::net::SocketAddr]) -> io::Result<()> {
+    if addresses.is_empty() {
+        return Err(Failure::HttpFetchFailed.io());
+    }
+    if addresses
+        .iter()
+        .any(|address| !isolated_destination(address.ip()))
+    {
+        return Err(Failure::HttpPolicyDenied.io());
+    }
+    Ok(())
+}
+
+fn isolated_fetch_failure(timed_out: bool) -> io::Error {
+    // Never propagate transport messages: they may contain private URLs or data.
+    if timed_out {
+        Failure::Timeout
+    } else {
+        Failure::HttpFetchFailed
+    }
+    .io()
+}
+
 async fn isolated_html(
     url: reqwest::Url,
     budget: Duration,
     limit: usize,
 ) -> io::Result<(String, bool)> {
+    if budget.is_zero() {
+        return Err(Failure::Timeout.io());
+    }
     tokio::time::timeout(budget, async move {
-        let host = url.host_str().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Isolated HTTP host is required",
-            )
-        })?;
-        let port = url.port_or_known_default().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "Isolated HTTP port is invalid")
-        })?;
+        let host = url
+            .host_str()
+            .ok_or_else(|| Failure::HttpPolicyDenied.io())?;
+        let port = url
+            .port_or_known_default()
+            .ok_or_else(|| Failure::HttpPolicyDenied.io())?;
         let addresses: Vec<_> = tokio::net::lookup_host((host.trim_matches(['[', ']']), port))
-            .await?
+            .await
+            .map_err(|error| isolated_fetch_failure(error.kind() == io::ErrorKind::TimedOut))?
             .collect();
-        if addresses.is_empty()
-            || addresses
-                .iter()
-                .any(|address| !crate::network::public_ip::is_global(address.ip()))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Isolated HTTP requires a public destination",
-            ));
-        }
+        isolated_addresses(&addresses)?;
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .resolve_to_addrs(host, &addresses)
             .timeout(budget)
             .build()
-            .map_err(crate::network::failure)?;
-        let mut response = client
+            .map_err(|error| isolated_fetch_failure(error.is_timeout()))?;
+        let response = client
             .get(url)
             .send()
             .await
-            .map_err(crate::network::failure)?;
-        if !response.status().is_success() {
-            return Err(io::Error::other(format!(
-                "Isolated HTTP returned status {}",
-                response.status().as_u16()
-            )));
-        }
-        let mut content = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(crate::network::failure)? {
-            let available = limit.saturating_sub(content.len());
-            content.extend_from_slice(&chunk[..chunk.len().min(available)]);
-            if chunk.len() > available {
-                let html = String::from_utf8_lossy(&content);
-                let mut cut = limit.min(html.len());
-                while !html.is_char_boundary(cut) {
-                    cut -= 1;
-                }
-                return Ok((html[..cut].to_owned(), true));
-            }
-        }
-        let html = String::from_utf8(content).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Isolated HTTP requires UTF-8 HTML",
-            )
-        })?;
-        Ok((html, false))
+            .map_err(|error| isolated_fetch_failure(error.is_timeout()))?;
+        isolated_response(response, limit).await
     })
     .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Isolated HTTP deadline expired"))?
+    .map_err(|_| Failure::Timeout.io())?
+}
+
+async fn isolated_response(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> io::Result<(String, bool)> {
+    if !response.status().is_success() {
+        return Err(Failure::HttpFetchFailed.io());
+    }
+    let mut content = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| isolated_fetch_failure(error.is_timeout()))?
+    {
+        let available = limit.saturating_sub(content.len());
+        content.extend_from_slice(&chunk[..chunk.len().min(available)]);
+        if chunk.len() > available {
+            let html = String::from_utf8_lossy(&content);
+            let mut cut = limit.min(html.len());
+            while !html.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            return Ok((html[..cut].to_owned(), true));
+        }
+    }
+    let html = String::from_utf8(content).map_err(|_| Failure::HttpFetchFailed.io())?;
+    Ok((html, false))
+}
+
+#[cfg(test)]
+mod isolated_http_tests {
+    use super::*;
+
+    #[test]
+    fn isolated_destinations_exclude_multicast_without_changing_global_address_semantics()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for address in [
+            "224.0.0.1",
+            "239.255.255.250",
+            "ff02::1",
+            "ff0e::1",
+            "::ffff:224.0.0.1",
+        ] {
+            let address = address.parse()?;
+            assert!(crate::network::public_ip::is_global(address));
+            assert!(
+                !isolated_destination(address),
+                "Multicast is not an HTTP destination"
+            );
+        }
+        for address in ["1.1.1.1", "2606:4700:4700::1111", "192.0.0.9"] {
+            assert!(isolated_destination(address.parse()?));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn expired_deadline_is_reported_before_destination_work()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let error = runtime
+            .block_on(isolated_html(
+                reqwest::Url::parse("http://127.0.0.1/")?,
+                Duration::ZERO,
+                1024,
+            ))
+            .expect_err("An expired deadline cannot start a fetch");
+        assert_eq!(Failure::from_io(&error), Failure::Timeout);
+        Ok(())
+    }
+
+    #[test]
+    fn private_destinations_report_policy_failure_without_disclosing_the_url()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        for host in [
+            "127.0.0.1",
+            "10.42.1.2",
+            "169.254.169.254",
+            "192.168.1.2",
+            "[::1]",
+            "[::ffff:127.0.0.1]",
+            "[fc00::1]",
+            "[fe80::1]",
+        ] {
+            let url = reqwest::Url::parse(&format!(
+                "http://{host}/private-document?token=synthetic-secret"
+            ))?;
+            let error = runtime
+                .block_on(isolated_html(url, Duration::from_secs(1), 1024))
+                .expect_err("A private address must be refused before an HTTP request");
+            assert_eq!(
+                serde_json::to_value(Failure::from_io(&error))?,
+                "http_policy_denied",
+                "Refusal for {host} was attributed to the runtime"
+            );
+            let message = error.to_string();
+            assert!(message.len() <= 128);
+            for sensitive in [host, "private-document", "synthetic-secret"] {
+                assert!(!message.contains(sensitive));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn refused_loopback_destination_never_connects() -> Result<(), Box<dyn std::error::Error>> {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
+        let url = reqwest::Url::parse(&format!("http://{}/", listener.local_addr()?))?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let error = runtime
+            .block_on(isolated_html(url, Duration::from_secs(1), 1024))
+            .expect_err("A live loopback listener is not an isolated HTTP destination");
+        assert_eq!(
+            serde_json::to_value(Failure::from_io(&error))?,
+            "http_policy_denied"
+        );
+        assert_eq!(
+            listener
+                .accept()
+                .expect_err("The refused endpoint received a connection")
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn empty_resolution_is_fetch_failure_and_mixed_addresses_are_denied()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (addresses, expected) in [
+            (vec![], "http_fetch_failed"),
+            (
+                vec!["1.1.1.1:80".parse()?, "127.0.0.1:80".parse()?],
+                "http_policy_denied",
+            ),
+        ] {
+            let error =
+                isolated_addresses(&addresses).expect_err("Unusable destinations must fail");
+            assert_eq!(serde_json::to_value(Failure::from_io(&error))?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn remote_status_and_encoding_failures_do_not_blame_the_parser()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        for (status, body) in [
+            (302, b"private-document".to_vec()),
+            (503, b"synthetic-secret".to_vec()),
+            (200, b"\xffprivate-document".to_vec()),
+        ] {
+            let response = axum::http::Response::builder().status(status)
+                .header("location", "http://credential-user:credential-password@127.0.0.1/private-document?token=synthetic-secret")
+                .body(body)?;
+            let error = runtime
+                .block_on(isolated_response(response.into(), 1024))
+                .expect_err("Redirect, HTTP failure, or invalid UTF-8 must not reach the parser");
+            assert_eq!(
+                serde_json::to_value(Failure::from_io(&error))?,
+                "http_fetch_failed"
+            );
+            let message = error.to_string();
+            assert!(message.len() <= 128);
+            for sensitive in [
+                "private-document",
+                "synthetic-secret",
+                "credential-user",
+                "credential-password",
+            ] {
+                assert!(!message.contains(sensitive));
+            }
+        }
+        Ok(())
+    }
 }

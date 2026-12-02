@@ -39,6 +39,8 @@ pub struct ScraplingManifest {
     pub progress: String,
     pub compatibility_reason: Option<String>,
     pub blocked_candidates: Vec<String>,
+    #[serde(default)]
+    pub prerequisite_failure: Option<String>,
     pub auto_update: bool,
     pub runtimes: Vec<RuntimeEntry>,
     active_generation: Option<String>,
@@ -57,6 +59,7 @@ impl Default for ScraplingManifest {
             progress: "idle".into(),
             compatibility_reason: Some("Scrapling is not installed".into()),
             blocked_candidates: vec![],
+            prerequisite_failure: None,
             auto_update: false,
             runtimes: vec![],
             active_generation: None,
@@ -314,6 +317,7 @@ fn block(state: &mut ScraplingManifest, reason: &str) {
     }
     state.progress = "failed".into();
     state.compatibility_reason = Some(reason.into());
+    state.prerequisite_failure = None;
 }
 
 pub(crate) fn check(root: &Path) -> io::Result<Value> {
@@ -326,6 +330,13 @@ pub(crate) fn check(root: &Path) -> io::Result<Value> {
 }
 
 fn update_metadata(state: &mut ScraplingManifest) -> io::Result<Option<reqwest::Url>> {
+    update_metadata_with(state, fetch)
+}
+
+fn update_metadata_with(
+    state: &mut ScraplingManifest,
+    mut fetch: impl FnMut(&str, usize) -> io::Result<Vec<u8>>,
+) -> io::Result<Option<reqwest::Url>> {
     state.last_checked_utc =
         Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
     process_metadata(state, fetch(METADATA, 4 * 1024 * 1024))
@@ -356,6 +367,13 @@ fn process_metadata(
     state.latest_upstream_version = current.map(str::to_owned);
     let candidate = candidate(&body);
     match candidate {
+        Ok(_) if state.prerequisite_failure.is_some() => {
+            state.progress = "failed".into();
+            state
+                .compatibility_reason
+                .clone_from(&state.prerequisite_failure);
+            Ok(None)
+        }
         Ok(url)
             if !state
                 .blocked_candidates
@@ -428,10 +446,28 @@ pub(crate) fn auto_apply(root: &Path, cancelled: impl FnMut() -> bool) -> io::Re
     Ok(())
 }
 
-fn install_if(
+fn install_if(root: &Path, automatic: bool, cancelled: impl FnMut() -> bool) -> io::Result<Value> {
+    install_if_with(
+        root,
+        automatic,
+        cancelled,
+        fetch,
+        |root, url, cancelled| install(root, url, cancelled),
+        |runtime, cancelled| parser_check(runtime, cancelled),
+    )
+}
+
+fn install_if_with(
     root: &Path,
     automatic: bool,
     mut cancelled: impl FnMut() -> bool,
+    mut fetch: impl FnMut(&str, usize) -> io::Result<Vec<u8>>,
+    install: impl FnOnce(
+        &Path,
+        &reqwest::Url,
+        &mut dyn FnMut() -> bool,
+    ) -> io::Result<(RuntimeEntry, Staging)>,
+    mut parser_check: impl FnMut(&Runtime, &mut dyn FnMut() -> bool) -> io::Result<()>,
 ) -> io::Result<Value> {
     if disabled() {
         return status(root);
@@ -448,20 +484,26 @@ fn install_if(
         }
     })?;
     let mut manifest = read(root)?;
-    if automatic && !manifest.auto_update {
+    if automatic && (!manifest.auto_update || manifest.prerequisite_failure.is_some()) {
         return status(root);
     }
     let repair = needs_install(root, &manifest);
-    if !automatic && repair && manifest.active_generation.is_some() {
+    let retry_state = if !automatic && repair {
+        // Old manifests cannot distinguish a bootstrap failure from an integrity block.
+        // An explicit retry must still revalidate the reviewed wheel and runtime.
+        let blocked = manifest.blocked_candidates.clone();
+        let prerequisite = manifest.prerequisite_failure.take();
         manifest
             .blocked_candidates
             .retain(|version| version != VERSION);
-    }
-    let mut candidate = update_metadata(&mut manifest)?;
+        Some((blocked, prerequisite))
+    } else {
+        None
+    };
+    let mut candidate = update_metadata_with(&mut manifest, &mut fetch)?;
     if candidate.is_none()
         && repair
         && !automatic
-        && manifest.active_generation.is_some()
         && manifest.progress == "incompatible"
         && manifest.latest_upstream_version.as_deref() != Some(VERSION)
     {
@@ -473,6 +515,10 @@ fn install_if(
             .and_then(|body| self::candidate(&body).ok());
     }
     let Some(url) = candidate.filter(|_| repair) else {
+        if let Some((blocked, prerequisite)) = retry_state {
+            manifest.blocked_candidates = blocked;
+            manifest.prerequisite_failure = prerequisite;
+        }
         save(root, &manifest)?;
         return status(root);
     };
@@ -516,6 +562,19 @@ fn install_if(
             manifest.progress = "cancelled".into();
             manifest.compatibility_reason = Some("Scrapling installation cancelled".into());
         }
+        Err(error) if install::prerequisite_failure(&error).is_some() => {
+            manifest.progress = "failed".into();
+            manifest.prerequisite_failure =
+                install::prerequisite_failure(&error).map(str::to_owned);
+            manifest
+                .compatibility_reason
+                .clone_from(&manifest.prerequisite_failure);
+            log.event(
+                "WARNING",
+                "scrapling",
+                "Runtime installation paused until the Python prerequisite is repaired",
+            );
+        }
         Err(error)
             if matches!(
                 error.kind(),
@@ -524,11 +583,7 @@ fn install_if(
         {
             block(
                 &mut manifest,
-                if error.kind() == io::ErrorKind::Unsupported {
-                    "Scrapling requires a supported 64-bit CPython 3.11-3.15 build on Windows or Linux"
-                } else {
-                    "Scrapling candidate failed integrity or parser checks"
-                },
+                "Scrapling candidate failed integrity or parser checks",
             );
             log.event(
                 "WARNING",
@@ -579,6 +634,7 @@ fn checked_activation(
     next.known_good_version = Some(entry.version.clone());
     next.progress = "current".into();
     next.compatibility_reason = None;
+    next.prerequisite_failure = None;
     next.blocked_candidates
         .retain(|version| version != &entry.version);
     let generation = entry.generation.clone();
