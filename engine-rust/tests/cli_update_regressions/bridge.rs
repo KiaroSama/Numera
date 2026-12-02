@@ -58,6 +58,7 @@ fn executable_preserves_desktop_evidence_and_failed_checks()
                         Err(error) => return Err(error),
                     }
                 };
+                stream.set_nonblocking(false)?;
                 stream.set_read_timeout(Some(Duration::from_secs(4)))?;
                 stream.set_write_timeout(Some(Duration::from_secs(4)))?;
                 let mut request = Vec::new();

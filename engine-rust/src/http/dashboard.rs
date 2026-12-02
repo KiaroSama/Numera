@@ -21,7 +21,7 @@ pub fn discover(app: &Path) -> Option<PathBuf> {
         return Some(packaged);
     }
     app.ancestors()
-        .map(|parent| parent.join("dashboard/dist"))
+        .map(|parent| parent.join("dashboard").join("dist"))
         .find(|path| path.join("index.html").is_file())
 }
 pub fn mount(router: Router, root: Option<&Path>) -> io::Result<Router> {

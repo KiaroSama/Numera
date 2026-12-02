@@ -5,6 +5,7 @@ venv/
 dist/
 build/
 target/
+bin/
 coverage/
 logs/
 .ci-*/

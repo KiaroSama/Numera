@@ -179,6 +179,7 @@ fn extended_http_budget_is_explicit_finite_and_enforced() -> ci::Result<()> {
                     Err(error) => return Err(error),
                 }
             };
+            connection.set_nonblocking(false)?;
             connection.set_read_timeout(Some(Duration::from_secs(1)))?;
             connection.set_write_timeout(Some(Duration::from_secs(1)))?;
             let mut bytes = [0u8; 8192];

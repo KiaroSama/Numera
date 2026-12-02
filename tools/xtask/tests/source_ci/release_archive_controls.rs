@@ -294,6 +294,7 @@ pub(super) fn smoke(timeout: bool) -> TestResult {
             loop {
                 match listener.accept() {
                     Ok((mut peer, _)) => {
+                        peer.set_nonblocking(false)?;
                         peer.set_read_timeout(Some(Duration::from_secs(1)))?;
                         peer.read_to_end(&mut received)?;
                         break;

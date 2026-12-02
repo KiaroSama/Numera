@@ -18,6 +18,7 @@ pub(super) struct Site {
 }
 
 fn serve(stream: TcpStream) -> io::Result<()> {
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     let mut request = String::new();
@@ -74,6 +75,27 @@ fn serve(stream: TcpStream) -> io::Result<()> {
     stream.flush()
 }
 
+fn join_connection(worker: JoinHandle<io::Result<()>>) -> io::Result<()> {
+    match worker
+        .join()
+        .map_err(|_| io::Error::other("Loopback fixture connection worker panicked"))?
+    {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::TimedOut
+                    | io::ErrorKind::WouldBlock
+            ) =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
 impl Site {
     pub(super) fn new() -> Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
@@ -82,34 +104,44 @@ impl Site {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let worker = thread::spawn(move || {
+            const MAX_CONNECTIONS: usize = 64;
             let deadline = Instant::now() + Duration::from_secs(300);
-            while !stopping.load(Ordering::Acquire) {
-                if Instant::now() >= deadline {
-                    return Err(io::Error::other(
-                        "Loopback fixture lifetime exceeded its budget",
-                    ));
-                }
-                match listener.accept() {
-                    Ok((stream, _)) => match serve(stream) {
-                        Ok(()) => {}
-                        Err(error)
-                            if matches!(
-                                error.kind(),
-                                io::ErrorKind::UnexpectedEof
-                                    | io::ErrorKind::ConnectionReset
-                                    | io::ErrorKind::BrokenPipe
-                                    | io::ErrorKind::TimedOut
-                                    | io::ErrorKind::WouldBlock
-                            ) => {}
-                        Err(error) => return Err(error),
-                    },
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(5))
+            let mut connections: Vec<JoinHandle<io::Result<()>>> = Vec::new();
+            let mut result = (|| -> io::Result<()> {
+                while !stopping.load(Ordering::Acquire) {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::other(
+                            "Loopback fixture lifetime exceeded its budget",
+                        ));
                     }
-                    Err(error) => return Err(error),
+                    let mut index = 0;
+                    while index < connections.len() {
+                        if connections[index].is_finished() {
+                            join_connection(connections.swap_remove(index))?;
+                        } else {
+                            index += 1;
+                        }
+                    }
+                    // Chromium can open speculative sockets before it sends a request.
+                    if connections.len() < MAX_CONNECTIONS {
+                        match listener.accept() {
+                            Ok((stream, _)) => {
+                                connections.push(thread::Builder::new().spawn(|| serve(stream))?);
+                                continue;
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(5));
                 }
+                Ok(())
+            })();
+            drop(listener);
+            for connection in connections {
+                result = result.and(join_connection(connection));
             }
-            Ok(())
+            result
         });
         Ok(Self {
             port,

@@ -302,7 +302,10 @@ fn vendor_archive_contracts() -> Result<(), Box<dyn Error>> {
         .ok_or("Failed vendor command was accepted")?;
     let diagnostic = error.to_string();
     assert!(diagnostic.contains("exit="));
-    assert!(diagnostic.contains("natural_settlement=Some(true)"));
+    assert!(
+        diagnostic.contains("natural_settlement=Some(true)"),
+        "{diagnostic}"
+    );
     assert!(diagnostic.contains("numera-vendor-diagnostic-fixture"));
     assert!(diagnostic.contains("Captured stderr:"));
     let synthetic = "q".repeat(1000);

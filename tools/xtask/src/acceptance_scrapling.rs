@@ -1,7 +1,7 @@
 //! Execute the production installer and exercise its persisted runtime in fresh Managers.
 use super::{Fixture, candidate_command, execute_within, request_within, with_server};
 use crate::ci::{self, Result, fail};
-use numera_core::runtime_log::RuntimeLog;
+use numera_core::{ownership::resources::redact_diagnostics, runtime_log::RuntimeLog};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -61,6 +61,20 @@ pub fn runtime_identity(status: &Value) -> Result<Value> {
     )
 }
 
+fn diagnostic_summary(text: &str, limit: usize) -> String {
+    redact_diagnostics(&text.replace(TOKEN, "[REDACTED]"))
+        .chars()
+        .take(limit)
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
 fn api(port: u16, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
     let response = request_within(
         port,
@@ -71,8 +85,15 @@ fn api(port: u16, method: &str, path: &str, body: Option<&Value>) -> Result<Valu
         Duration::from_secs(60),
     )?;
     if response.status != 200 {
+        let detail = response.body.get("detail");
+        let detail = match detail {
+            Some(Value::String(text)) => text.clone(),
+            Some(value) => value.to_string(),
+            None => "no error detail".to_owned(),
+        };
+        let detail = diagnostic_summary(&detail, 300);
         return fail(format!(
-            "Native parser acceptance {method} {path} returned HTTP {}",
+            "Native parser acceptance {method} {path} returned HTTP {}: {detail}",
             response.status
         ));
     }

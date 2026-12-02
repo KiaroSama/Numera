@@ -6,11 +6,15 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
-    io::{self, Read, Write},
-    path::{Component, Path, PathBuf},
+    io::{self, Read},
+    path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
+
+mod archive;
+pub use archive::extract;
+use archive::member;
 
 const CURL_PARTIAL_FILE: i32 = 18;
 
@@ -56,28 +60,56 @@ pub fn execute(command: &mut Command, seconds: u64) -> Result<capture::Output> {
     let mut initial_reason = "not-observed";
     let mut natural_reason = "not-observed";
     let mut partial = [Vec::new(), Vec::new()];
+    let wall = Duration::from_secs(seconds);
+    #[cfg(windows)]
+    let wall_deadline = std::time::Instant::now()
+        .checked_add(wall)
+        .ok_or_else(|| io::Error::other("Vendor provisioning deadline overflow"))?;
     let result = capture::run_observed_streamed(
         command,
         capture::Limits {
-            wall: Duration::from_secs(seconds),
-            idle: Duration::from_secs(seconds),
+            wall,
+            idle: wall,
             bytes: 2 * 1024 * 1024,
             cleanup: Duration::from_secs(15),
         },
         || false,
-        |event, _| match event {
-            capture::Observation::BeforeCleanupSample { natural_reason, .. } => {
-                initial_reason = natural_reason;
+        |event, tree| {
+            #[cfg(not(windows))]
+            let _ = tree;
+            if let capture::Observation::BeforeCleanupSample { natural_reason, .. } = &event {
+                initial_reason = *natural_reason;
             }
-            capture::Observation::BeforeCleanup {
+            #[cfg(windows)]
+            if let capture::Observation::BeforeCleanupSample {
+                leader_exited: true,
+                natural_reason: "accounting-cap",
+                ..
+            } = &event
+            {
+                // Exited handles can precede the Job's empty accounting on Windows.
+                let end = (std::time::Instant::now() + Duration::from_secs(2)).min(wall_deadline);
+                while std::time::Instant::now() < end {
+                    if !matches!(tree.all_job_members_exited(), Ok(true))
+                        || !matches!(tree.complete_job_empty(), Ok(false))
+                    {
+                        break;
+                    }
+                    std::thread::sleep(
+                        end.saturating_duration_since(std::time::Instant::now())
+                            .min(Duration::from_millis(10)),
+                    );
+                }
+            }
+            if let capture::Observation::BeforeCleanup {
                 natural_settlement,
                 natural_reason: reason,
                 ..
-            } => {
-                natural = natural_settlement;
-                natural_reason = reason;
+            } = &event
+            {
+                natural = *natural_settlement;
+                natural_reason = *reason;
             }
-            _ => {}
         },
         |index, bytes| {
             partial[index].extend_from_slice(bytes);
@@ -232,216 +264,6 @@ fn download(url: &str, target: &Path, expected: &str, limit: u64) -> Result<()> 
     Ok(())
 }
 
-fn member(name: &str) -> Result<PathBuf> {
-    let path = Path::new(name.trim_end_matches('/'));
-    if name.is_empty()
-        || name.contains(['\\', ':'])
-        || name.chars().any(char::is_control)
-        || path
-            .components()
-            .any(|part| !matches!(part, Component::Normal(_)))
-        || name
-            .trim_end_matches('/')
-            .split('/')
-            .any(|part| part.is_empty() || matches!(part, "." | ".."))
-    {
-        return ci::fail("Vendor archive contains an unsafe path");
-    }
-    Ok(path.to_owned())
-}
-
-/// Unpack regular bytes and materialize only contained vendor symlinks. The
-/// resulting resource tree contains no links and can be inventoried portably.
-pub fn extract(archive: &Path, destination: &Path, prefix: &str) -> Result<()> {
-    if archive
-        .extension()
-        .is_some_and(|extension| extension == "tgz")
-    {
-        return extract_package(archive, destination, prefix);
-    }
-    fs::create_dir_all(
-        destination
-            .parent()
-            .ok_or("Vendor destination parent missing")?,
-    )?;
-    fs::create_dir(destination)?;
-    let mut archive = zip::ZipArchive::new(fs::File::open(archive)?)?;
-    if archive.len() > 100_000 {
-        return ci::fail("Vendor archive has too many entries");
-    }
-    let mut total = 0u64;
-    let mut names = BTreeSet::new();
-    let mut links = Vec::new();
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        let entry_name = entry.name()?;
-        let Some(name) = entry_name.strip_prefix(prefix) else {
-            continue;
-        };
-        if name.is_empty() {
-            continue;
-        }
-        let relative = member(name)?;
-        let target = destination.join(&relative);
-        if !names.insert(relative.clone()) {
-            return ci::fail("Duplicate vendor archive member");
-        }
-        total = total
-            .checked_add(entry.size())
-            .ok_or("Vendor archive exceeds its bound")?;
-        if total > 8 * 1024 * 1024 * 1024 || entry.size() > 2 * 1024 * 1024 * 1024 {
-            return ci::fail("Expanded vendor archive exceeds its bound");
-        }
-        if entry.is_dir() {
-            fs::create_dir_all(target)?;
-            continue;
-        }
-        let mode = entry.unix_mode().unwrap_or(0o100644);
-        if mode & 0o170000 == 0o120000 {
-            let mut value = String::new();
-            entry.take(4097).read_to_string(&mut value)?;
-            if value.len() > 4096
-                || value.contains(['\\', ':'])
-                || value.chars().any(char::is_control)
-            {
-                return ci::fail("Vendor link target is invalid");
-            }
-            let mut resolved = relative
-                .parent()
-                .ok_or("Vendor link parent missing")?
-                .to_owned();
-            for component in Path::new(&value).components() {
-                match component {
-                    Component::Normal(value) => resolved.push(value),
-                    Component::CurDir => {}
-                    Component::ParentDir if resolved.pop() => {}
-                    _ => return ci::fail("Vendor archive link escapes its root"),
-                }
-            }
-            links.push((relative, resolved));
-            continue;
-        }
-        if mode & 0o170000 != 0 && mode & 0o170000 != 0o100000 {
-            return ci::fail("Vendor archive contains a special file");
-        }
-        fs::create_dir_all(target.parent().ok_or("Vendor member parent missing")?)?;
-        let mut output = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)?;
-        let copied = crate::progress::copy(&mut entry, &mut output)?;
-        if copied != entry.size() {
-            return ci::fail("Vendor archive member is truncated");
-        }
-        output.flush()?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o777))?;
-        }
-    }
-    let mut copied_bytes = total;
-    let mut copied_entries = names.len();
-    for _ in 0..16 {
-        if links.is_empty() {
-            return Ok(());
-        }
-        let mut pending = Vec::new();
-        let waiting: BTreeSet<_> = links.iter().map(|(path, _)| path.clone()).collect();
-        for (relative, resolved) in links {
-            if relative.starts_with(&resolved) {
-                return ci::fail("Vendor archive link points to itself or an ancestor");
-            }
-            let source = destination.join(&resolved);
-            let depends_on_link = source.is_dir()
-                && waiting
-                    .range(resolved.clone()..)
-                    .next()
-                    .is_some_and(|path| path.starts_with(&resolved));
-            if source.exists() && !depends_on_link {
-                copy_tree(
-                    &source,
-                    &destination.join(relative),
-                    0,
-                    &mut copied_bytes,
-                    &mut copied_entries,
-                )?;
-            } else {
-                pending.push((relative, resolved));
-            }
-        }
-        links = pending;
-    }
-    ci::fail("Vendor archive has unresolved or cyclic links")
-}
-
-/// The official platform-independent transport package contains regular files
-/// only. Read each member ourselves so tar links, special files, duplicate
-/// names and paths outside the declared package cannot reach the resource tree.
-fn extract_package(archive: &Path, destination: &Path, prefix: &str) -> Result<()> {
-    fs::create_dir_all(destination.parent().ok_or("Package parent missing")?)?;
-    fs::create_dir(destination)?;
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(archive)?));
-    let mut names = BTreeSet::new();
-    let mut total = 0u64;
-    // Raw mode exposes extension headers instead of allowing tar to allocate
-    // unbounded GNU/PAX metadata before our size/type checks can run.
-    for (index, entry) in archive.entries()?.raw(true).enumerate() {
-        let mut entry = entry?;
-        if index >= 10_000 {
-            return ci::fail("Vendor package has too many entries");
-        }
-        let raw = entry.path_bytes();
-        let name = std::str::from_utf8(&raw)?;
-        let name = name
-            .strip_prefix(prefix)
-            .ok_or("Vendor package member has an unexpected prefix")?;
-        let size = entry.size();
-        total = total
-            .checked_add(size)
-            .ok_or("Vendor package size overflow")?;
-        if size > 16 * 1024 * 1024 || total > 128 * 1024 * 1024 {
-            return ci::fail("Expanded vendor package exceeds its bound");
-        }
-        if name.is_empty() && entry.header().entry_type().is_dir() && size == 0 {
-            continue;
-        }
-        let relative = member(name)?;
-        if !names.insert(relative.clone()) {
-            return ci::fail("Duplicate vendor package member");
-        }
-        let target = destination.join(relative);
-        let kind = entry.header().entry_type();
-        if kind.is_dir() && size == 0 {
-            fs::create_dir_all(target)?;
-        } else if kind.is_file() {
-            fs::create_dir_all(target.parent().ok_or("Package member parent missing")?)?;
-            let mut output = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&target)?;
-            if crate::progress::copy(&mut entry, &mut output)? != size {
-                return ci::fail("Vendor package member is truncated");
-            }
-            output.flush()?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(
-                    &target,
-                    fs::Permissions::from_mode(entry.header().mode()? & 0o777),
-                )?;
-            }
-        } else {
-            return ci::fail("Vendor package contains a link or special file");
-        }
-    }
-    if names.is_empty() {
-        return ci::fail("Vendor package is empty");
-    }
-    Ok(())
-}
-
 /// Check the extracted transport's actual identity before invoking vendor code.
 pub fn verify_driver(driver: &Path, version: &str, package: &str) -> Result<()> {
     let mut bytes = Vec::new();
@@ -454,50 +276,6 @@ pub fn verify_driver(driver: &Path, version: &str, package: &str) -> Result<()> 
     let manifest: Value = serde_json::from_slice(&bytes)?;
     if manifest["name"] != format!("{package}-core") || manifest["version"] != version {
         return ci::fail("Actual SDK package differs from its reviewed version");
-    }
-    Ok(())
-}
-
-fn copy_tree(
-    source: &Path,
-    target: &Path,
-    depth: usize,
-    bytes: &mut u64,
-    entries: &mut usize,
-) -> Result<()> {
-    if depth > 128 || fs::symlink_metadata(source)?.file_type().is_symlink() {
-        return ci::fail("Vendor resource has an unresolved link or excessive depth");
-    }
-    *entries += 1;
-    if *entries > 100_000 {
-        return ci::fail("Materialized vendor archive has too many entries");
-    }
-    if source.is_file() {
-        *bytes = bytes
-            .checked_add(fs::metadata(source)?.len())
-            .ok_or("Materialized vendor archive exceeds its bound")?;
-        if *bytes > 8 * 1024 * 1024 * 1024 {
-            return ci::fail("Materialized vendor archive exceeds its bound");
-        }
-        fs::create_dir_all(target.parent().ok_or("Resource target parent missing")?)?;
-        if target.exists() {
-            return ci::fail("Vendor link materialization would overwrite a file");
-        }
-        fs::copy(source, target)?;
-    } else if source.is_dir() {
-        fs::create_dir_all(target)?;
-        for entry in fs::read_dir(source)? {
-            let entry = entry?;
-            copy_tree(
-                &entry.path(),
-                &target.join(entry.file_name()),
-                depth + 1,
-                bytes,
-                entries,
-            )?;
-        }
-    } else {
-        return ci::fail("Vendor resource is not a regular file or directory");
     }
     Ok(())
 }

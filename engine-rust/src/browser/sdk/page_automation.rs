@@ -118,7 +118,7 @@ impl QaPage {
                                 .fetch(Some(
                                     FetchOptions::builder()
                                         .max_redirects(0)
-                                        .timeout(5_000.0)
+                                        .timeout(20_000.0)
                                         .build(),
                                 ))
                                 .await;
