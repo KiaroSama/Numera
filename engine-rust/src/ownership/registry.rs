@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
     process::Command,
@@ -124,8 +124,36 @@ pub struct Registry {
     entries: Mutex<BTreeMap<String, SharedEntry>>,
     starts: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     decisions: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
+    page_operations: Mutex<BTreeSet<String>>,
     closed: Mutex<bool>,
 }
+
+struct PageOperationGuard<'a> {
+    registry: &'a Registry,
+    id: &'a str,
+}
+
+impl<'a> PageOperationGuard<'a> {
+    fn new(registry: &'a Registry, id: &'a str) -> io::Result<Self> {
+        registry
+            .page_operations
+            .lock()
+            .map_err(|_| poisoned())?
+            .insert(id.to_owned());
+        Ok(Self { registry, id })
+    }
+}
+
+impl Drop for PageOperationGuard<'_> {
+    fn drop(&mut self) {
+        self.registry
+            .page_operations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(self.id);
+    }
+}
+
 fn poisoned() -> io::Error {
     io::Error::other("Session registry lock is poisoned; ownership is not free")
 }
@@ -175,6 +203,7 @@ impl Registry {
             entries: Mutex::new(BTreeMap::new()),
             starts: Mutex::new(BTreeMap::new()),
             decisions: Mutex::new(BTreeMap::new()),
+            page_operations: Mutex::new(BTreeSet::new()),
             closed: Mutex::new(false),
         })
     }
@@ -295,6 +324,14 @@ impl Registry {
         Ok(self.profile_status(id)? != "stopped")
     }
 
+    fn in_page_operation(&self, id: &str) -> io::Result<bool> {
+        Ok(self
+            .page_operations
+            .lock()
+            .map_err(|_| poisoned())?
+            .contains(id))
+    }
+
     pub(crate) fn profile_status(&self, id: &str) -> io::Result<&'static str> {
         let decision = self.decision(id)?;
         if let Some(status) = self.startup_status(id)? {
@@ -304,7 +341,13 @@ impl Registry {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::Poisoned(_)) => return Err(poisoned()),
             Err(std::sync::TryLockError::WouldBlock) => {
-                return Ok(self.startup_status(id)?.unwrap_or("busy"));
+                if let Some(status) = self.startup_status(id)? {
+                    return Ok(status);
+                }
+                if self.in_page_operation(id)? {
+                    return Ok("running");
+                }
+                return Ok("busy");
             }
         };
         if self.reap_one(id)? {
@@ -379,7 +422,10 @@ impl Registry {
                 settling: false,
                 details,
                 ..
-            } => operation(adapter, details.as_ref()).map(Some),
+            } => {
+                let _operation = PageOperationGuard::new(self, id)?;
+                operation(adapter, details.as_ref()).map(Some)
+            }
             _ => Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "Profile is busy with a different operation",
@@ -684,6 +730,25 @@ impl Registry {
             let _guard = decision.lock().map_err(|_| poisoned())?;
             self.reap_one(&id)?;
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_page_operation_keeps_profile_running_while_decision_is_locked() -> io::Result<()> {
+        let registry = Registry::new(PathBuf::new(), "fixture-host".into(), None)?;
+        let decision = registry.decision("active")?;
+        let _decision = decision.lock().map_err(|_| poisoned())?;
+        assert_eq!(registry.profile_status("active")?, "busy");
+        {
+            let _operation = PageOperationGuard::new(&registry, "active")?;
+            assert_eq!(registry.profile_status("active")?, "running");
+        }
+        assert_eq!(registry.profile_status("active")?, "busy");
         Ok(())
     }
 }

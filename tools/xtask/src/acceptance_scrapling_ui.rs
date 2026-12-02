@@ -144,7 +144,9 @@ fn input(port: u16, profile: &str, selector: &str, value: &str) -> Result<()> {
     until(
         port,
         profile,
-        &format!("document.querySelector({query}) && !document.querySelector({query}).disabled"),
+        &format!(
+            "(() => {{ const element = document.querySelector({query}); return element && !element.disabled && (!(element instanceof HTMLSelectElement) || Array.from(element.options).some(option => option.value === {value})); }})()"
+        ),
         &format!("enabled input {selector}"),
         Some(selector),
     )?;
@@ -153,7 +155,7 @@ fn input(port: u16, profile: &str, selector: &str, value: &str) -> Result<()> {
             port,
             profile,
             &format!(
-                "const element = document.querySelector({query}); if (!element || element.disabled) return false; element.value = {value}; element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', {{bubbles:true}})); return true;"
+                "const element = document.querySelector({query}); if (!element || element.disabled) return false; element.value = {value}; const select = element instanceof HTMLSelectElement; if (select && element.value !== {value}) return false; element.dispatchEvent(new Event(select ? 'change' : 'input', {{bubbles:true}})); return true;"
             ),
         )? == true,
         "Actual dashboard input became unavailable",

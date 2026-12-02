@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex, OnceLock, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 #[path = "../../test-support/cargo_artifacts.rs"]
 mod cargo_artifacts;
@@ -129,6 +129,24 @@ fn source_root() -> PathBuf {
         .canonicalize()
         .expect("repository root")
 }
+fn record_empty_observed(record: &Value) -> io::Result<bool> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match numera_core::ownership::tree::record_empty(record) {
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if !remaining.is_zero() {
+                    std::thread::sleep(remaining.min(Duration::from_millis(10)));
+                }
+                if Instant::now() >= deadline {
+                    return Err(error);
+                }
+            }
+            result => return result,
+        }
+    }
+}
+
 #[path = "source_acceptance/cleanup.rs"]
 mod cleanup;
 #[path = "source_acceptance/entry.rs"]

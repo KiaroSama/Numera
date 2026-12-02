@@ -12,6 +12,18 @@ use serde_json::json;
 use std::{fs, io};
 
 #[test]
+fn workflow_timestamp_keeps_its_precision_across_json_read_paths() -> serde_json::Result<()> {
+    let timestamp = 1_796_245_141.825_013_9_f64;
+    let bytes = b"1796245141.8250139";
+    let direct: f64 = serde_json::from_slice(bytes)?;
+    let legacy: f64 = serde_json::from_value(serde_json::from_slice(bytes)?)?;
+    assert_eq!(direct.to_bits(), timestamp.to_bits());
+    assert_eq!(legacy.to_bits(), timestamp.to_bits());
+    assert_eq!(serde_json::to_value(direct)?, serde_json::to_value(legacy)?);
+    Ok(())
+}
+
+#[test]
 fn aggregate_outcome_and_exit_codes_follow_observed_results() {
     use WorkflowOutcome::*;
     for (outcomes, expected, exit) in [

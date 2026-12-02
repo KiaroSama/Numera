@@ -13,7 +13,7 @@ let expected=false;assert_eq!(result.is_err(),expected,"mode normal");if let Ok(
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -27,7 +27,7 @@ let expected=false;assert_eq!(result.is_err(),expected,"mode normal");if let Ok(
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -41,7 +41,7 @@ let expected=false;assert_eq!(result.is_err(),expected,"mode input");if let Ok(r
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -55,7 +55,7 @@ let expected=false;assert_eq!(result.is_err(),expected,"mode input");if let Ok(r
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -70,7 +70,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode communicate");if let
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -85,7 +85,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode communicate");if let
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -99,7 +99,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode decode");if let Ok(r
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -113,7 +113,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode decode");if let Ok(r
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -128,7 +128,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode settlement");if let 
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -143,7 +143,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode settlement");if let 
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -158,7 +158,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode record");if let Ok(r
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -173,7 +173,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode record");if let Ok(r
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -248,7 +248,7 @@ source_test!(
                 child_report.to_string_lossy()
             );
         }
-        assert!(numera_core::ownership::tree::record_empty(&record)?);
+        assert!(record_empty_observed(&record)?);
         if reported {
             let report = unit_report::read(&parent_report)?;
             assert_eq!(report.complete, mode != "record");
@@ -272,7 +272,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode wait");if let Ok(res
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -287,7 +287,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode cleanup");if let Ok(
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -302,7 +302,7 @@ let expected=true;assert_eq!(result.is_err(),expected,"mode cleanup");if let Ok(
 let mut expected_phases=vec![ExecutePhase::Spawn,ExecutePhase::Record];if mode!="record"{expected_phases.push(ExecutePhase::Communicate);if mode!="communicate"{expected_phases.push(ExecutePhase::Decode);}}
 expected_phases.push(ExecutePhase::Settle);if mode!="cleanup"{expected_phases.push(ExecutePhase::Wait);}expected_phases.push(ExecutePhase::Close);assert_eq!(phases,expected_phases);
 assert_eq!(c.get_envs().map(|(k,v)|(k.to_owned(),v.map(ToOwned::to_owned))).collect::<BTreeMap<_,_>>(),before);assert_eq!(fs::read(&child_report)?,header);if !expected && producer=="emit" {assert_eq!(fs::read_to_string(selected)?,child_report.to_string_lossy());}
-assert!(numera_core::ownership::tree::record_empty(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
+assert!(record_empty_observed(&record)?);if reported {let report=unit_report::read(&parent_report)?;assert_eq!(report.complete,mode!="record");assert_eq!(report.trees.len(),usize::from(mode!="record"));if mode!="record"{assert_eq!(report.trees[0],unit_record(&record));}}
 
 Ok(())
 });
@@ -462,783 +462,147 @@ source_test!(
         Ok(())
     }
 );
+fn detached_sdk_receipts(damage: &str) -> Result<()> {
+    let t = Temp::new()?;
+    let root = t.path();
+    let h = helper()?;
+    let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
+    let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
+    let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
+    let command_record = command_tree.record();
+    let sdk_record = sdk_tree.record();
+    let foreign_record = foreign_tree.record();
+    assert_ne!(foreign_record["pid"], command_record["pid"]);
+    let mut job = command_record.clone();
+    job["pidToken"] = command_record["token"].clone();
+    job["id"] = json!("fixture-job");
+    let mut claim =
+        json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
+    let mut trees = vec![command_record.clone(), sdk_record.clone()];
+    match damage {
+        "metadata" => trees.insert(1, foreign_record.clone()),
+        "missing-command" => {
+            trees.remove(0);
+        }
+        "missing-sdk" => {
+            trees.pop();
+        }
+        "foreign-sdk" => trees[1] = foreign_record.clone(),
+        "same-command" => {
+            claim = json!({"pid":command_record["pid"],"token":command_record["token"],"tree":command_record["tree"]});
+        }
+        "command-token" => {
+            job["pidToken"] = json!(job["pidToken"].as_u64().ok_or("command token missing")? + 1);
+        }
+        "sdk-token" => {
+            claim["token"] = json!(claim["token"].as_u64().ok_or("sdk token missing")? + 1);
+        }
+        "sdk-group" => claim["tree"] = json!({"kind":"job","group":"different-owned-tree"}),
+        "dead-sdk" => sdk_tree.settle(Duration::from_secs(3))?,
+        "None" | "pending" | "malformed" => {}
+        _ => return Err("Unknown detached SDK fixture case".into()),
+    }
+
+    let receipt = receipt(root, "fixture-job")?;
+    for tree in &trees {
+        let attempt = unit_report::begin_at(&receipt)?;
+        unit_report::record_at(&receipt, tree, &attempt)?;
+    }
+    if damage == "pending" {
+        let _ = unit_report::begin_at(&receipt)?;
+    }
+    if damage == "malformed" {
+        let mut rows = fs::read_to_string(&receipt)?
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
+        fs::write(
+            &receipt,
+            rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
+        )?;
+    }
+    fs::create_dir_all(root.join("sessions"))?;
+    let claim_path = root.join("sessions/fixture-profile.json");
+    fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
+    let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
+    let mut observed = Vec::new();
+    let result = sdk_units_with(root, &job, "fixture-profile", |record| {
+        observed.push(record.clone());
+        numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
+    });
+    let expected = matches!(damage, "None" | "metadata");
+    assert_eq!(result.is_ok(), expected, "{damage}");
+    if expected {
+        assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
+        assert_eq!(observed.len(), 1);
+        assert_eq!(observed[0]["pid"], sdk_record["pid"]);
+    }
+    assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
+    command_tree.settle(Duration::from_secs(3))?;
+    sdk_tree.settle(Duration::from_secs(3))?;
+    foreign_tree.settle(Duration::from_secs(3))?;
+
+    Ok(())
+}
+
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_none_b69438,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[None]",
-    {
-        let damage = "None";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let trees = vec![command_record.clone(), sdk_record.clone()];
-
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "None");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("None") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_metadata_18544c,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[metadata]",
-    {
-        let damage = "metadata";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let mut trees = vec![command_record.clone(), sdk_record.clone()];
-        trees.insert(1, foreign_record.clone());
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "metadata");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("metadata") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_missing_command_90e11b,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[missing-command]",
-    {
-        let damage = "missing-command";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let mut trees = vec![command_record.clone(), sdk_record.clone()];
-        trees.remove(0);
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "missing-command");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("missing-command") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_missing_sdk_211d54,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[missing-sdk]",
-    {
-        let damage = "missing-sdk";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let mut trees = vec![command_record.clone(), sdk_record.clone()];
-        trees.pop();
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "missing-sdk");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("missing-sdk") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_foreign_sdk_2a3067,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[foreign-sdk]",
-    {
-        let damage = "foreign-sdk";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let mut trees = vec![command_record.clone(), sdk_record.clone()];
-        trees[1] = foreign_record.clone();
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "foreign-sdk");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("foreign-sdk") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_same_command_8ae3e9,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[same-command]",
-    {
-        let damage = "same-command";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let mut claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let trees = vec![command_record.clone(), sdk_record.clone()];
-        claim = json!({"pid":command_record["pid"],"token":command_record["token"],"tree":command_record["tree"]});
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "same-command");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("same-command") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_command_token_115c1b,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[command-token]",
-    {
-        let damage = "command-token";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let trees = vec![command_record.clone(), sdk_record.clone()];
-        job["pidToken"] = json!(job["pidToken"].as_u64().ok_or("command token missing")? + 1);
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "command-token");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("command-token") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_sdk_token_bbfb5d,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[sdk-token]",
-    {
-        let damage = "sdk-token";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let mut claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let trees = vec![command_record.clone(), sdk_record.clone()];
-        claim["token"] = json!(claim["token"].as_u64().ok_or("sdk token missing")? + 1);
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "sdk-token");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("sdk-token") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_sdk_group_fab87f,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[sdk-group]",
-    {
-        let damage = "sdk-group";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let mut claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let trees = vec![command_record.clone(), sdk_record.clone()];
-        claim["tree"] = json!({"kind":"job","group":"different-owned-tree"});
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "sdk-group");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("sdk-group") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_dead_sdk_181661,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[dead-sdk]",
-    {
-        let damage = "dead-sdk";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let trees = vec![command_record.clone(), sdk_record.clone()];
-        sdk_tree.settle(Duration::from_secs(3))?;
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "dead-sdk");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("dead-sdk") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_pending_4e91ca,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[pending]",
-    {
-        let damage = "pending";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let trees = vec![command_record.clone(), sdk_record.clone()];
-
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "pending");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("pending") }
 );
 source_test!(
     test_detached_sdk_receipts_match_actual_command_and_session_claim_malformed_ce12bc,
     "tests/test_native_entry_acceptance.py::test_detached_sdk_receipts_match_actual_command_and_session_claim[malformed]",
-    {
-        let damage = "malformed";
-        let t = Temp::new()?;
-        let root = t.path();
-        let h = helper()?;
-        let mut command_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut sdk_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let mut foreign_tree = OwnedTree::spawn(&mut command(&h, "hold"))?;
-        let command_record = command_tree.record();
-        let sdk_record = sdk_tree.record();
-        let foreign_record = foreign_tree.record();
-        assert_ne!(foreign_record["pid"], command_record["pid"]);
-        let mut job = command_record.clone();
-        job["pidToken"] = command_record["token"].clone();
-        job["id"] = json!("fixture-job");
-        let claim =
-            json!({"pid":sdk_record["pid"],"token":sdk_record["token"],"tree":sdk_record["tree"]});
-        let trees = vec![command_record.clone(), sdk_record.clone()];
-
-        let receipt = receipt(root, "fixture-job")?;
-        for tree in &trees {
-            let attempt = unit_report::begin_at(&receipt)?;
-            unit_report::record_at(&receipt, tree, &attempt)?;
-        }
-        if damage == "pending" {
-            let _ = unit_report::begin_at(&receipt)?;
-        }
-        if damage == "malformed" {
-            let mut rows = fs::read_to_string(&receipt)?
-                .lines()
-                .map(serde_json::from_str::<Value>)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows.last_mut().ok_or("receipt empty")?["pidToken"] = Value::Null;
-            fs::write(
-                &receipt,
-                rows.iter().map(|v| format!("{v}\n")).collect::<String>(),
-            )?;
-        }
-        fs::create_dir_all(root.join("sessions"))?;
-        let claim_path = root.join("sessions/fixture-profile.json");
-        fs::write(&claim_path, serde_json::to_vec(&claim)?)?;
-        let before = (fs::read(&receipt)?, fs::read(&claim_path)?);
-        let mut observed = Vec::new();
-        let result = sdk_units_with(root, &job, "fixture-profile", |record| {
-            observed.push(record.clone());
-            numera_core::ownership::tree::record_empty(record).map(|empty| !empty)
-        });
-        let expected = matches!(damage, "None" | "metadata");
-        assert_eq!(result.is_ok(), expected, "malformed");
-        if expected {
-            assert_eq!(result?, trees.iter().map(unit_record).collect::<Vec<_>>());
-            assert_eq!(observed.len(), 1);
-            assert_eq!(observed[0]["pid"], sdk_record["pid"]);
-        }
-        assert_eq!((fs::read(receipt)?, fs::read(claim_path)?), before);
-        command_tree.settle(Duration::from_secs(3))?;
-        sdk_tree.settle(Duration::from_secs(3))?;
-        foreign_tree.settle(Duration::from_secs(3))?;
-
-        Ok(())
-    }
+    { detached_sdk_receipts("malformed") }
 );
