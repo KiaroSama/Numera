@@ -83,6 +83,10 @@ fn settings_http_validates_every_field_before_one_write_and_reports_stored_pool(
             };
             if case["status"] == 200 && case["path"] == "/api/config" {
                 assert_eq!(body["root"], root.to_string_lossy().as_ref());
+                assert_eq!(body["support_url"], "/api/support");
+                body.as_object_mut()
+                    .ok_or("Config missing")?
+                    .remove("support_url");
                 body["root"] = "<fixture-root>".into();
             }
             let mut expected = case["body"].clone();

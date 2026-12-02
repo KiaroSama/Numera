@@ -26,7 +26,7 @@ pub(super) async fn html_snapshot(page: &Page, request: &Value) -> playwright_rs
         const html = document.documentElement.outerHTML;
         const buffer = new Uint8Array(max_bytes);
         const {read, written} = new TextEncoder().encodeInto(html, buffer);
-        return {html: new TextDecoder().decode(buffer.subarray(0, written)), truncated: read < html.length};
+        return {html: new TextDecoder().decode(buffer.subarray(0, written)), truncated: read < html.length, base_url: location.href};
     }"#;
     let raw = evaluate_raw(
         page,
@@ -37,9 +37,7 @@ pub(super) async fn html_snapshot(page: &Page, request: &Value) -> playwright_rs
     .await?;
     let result = values::decode(&raw)?;
     if result.is_null() {
-        return Ok(
-            json!({"error":"The current page is outside the authorized origin or has no HTML"}),
-        );
+        return Ok(json!({"failure_code": super::super::owned_pages::Failure::OriginDenied}));
     }
     Ok(result)
 }

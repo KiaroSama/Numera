@@ -1,3 +1,4 @@
+pub use crate::browser::owned_pages::Failure;
 use serde::{Deserialize, Serialize};
 use std::io;
 
@@ -10,8 +11,9 @@ pub const MAX_DEADLINE_MS: u64 = 30_000;
 #[serde(rename_all = "snake_case")]
 pub enum ExtractMode {
     #[default]
-    #[serde(alias = "page_snapshot")]
+    #[serde(rename = "owned_html", alias = "page_html", alias = "page_snapshot")]
     PageHtml,
+    #[serde(rename = "isolated_http", alias = "http_isolated")]
     HttpIsolated,
     CdpAttach,
 }
@@ -23,6 +25,13 @@ pub struct ExtractRequest {
     pub schema_version: u8,
     pub job_id: Option<String>,
     pub profile_id: Option<String>,
+    pub page_ref: Option<String>,
+    pub new_context: Option<bool>,
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub extract_links: bool,
+    #[serde(default)]
+    pub adaptive: bool,
     #[serde(default)]
     pub mode: ExtractMode,
     pub origin: String,
@@ -57,6 +66,16 @@ pub struct ExtractResult {
     pub warnings: Vec<String>,
     pub truncated: bool,
     pub runtime_version: Option<String>,
+    #[serde(default)]
+    pub runtime_generation: Option<String>,
+    #[serde(default)]
+    pub page_ref: Option<String>,
+    #[serde(default)]
+    pub session_generation: Option<u64>,
+    #[serde(default)]
+    pub links: Vec<String>,
+    #[serde(default)]
+    pub failure_code: Option<Failure>,
 }
 
 #[derive(Serialize)]
@@ -64,9 +83,22 @@ pub(super) struct ParserRequest<'a> {
     pub schema_version: u8,
     pub job_id: &'a str,
     pub html_snapshot: &'a str,
+    pub base_url: Option<&'a str>,
+    pub extract_links: bool,
+    pub adaptive: bool,
+    pub cdp: Option<CdpRequest<'a>>,
     pub selectors: &'a [String],
     pub max_bytes: usize,
     pub truncated: bool,
+}
+
+#[derive(Serialize)]
+pub(super) struct CdpRequest<'a> {
+    pub endpoint: &'a str,
+    pub origin: &'a str,
+    pub target: &'a str,
+    pub new_context: bool,
+    pub html_limit: usize,
 }
 
 const fn version() -> u8 {
@@ -106,6 +138,18 @@ impl ExtractRequest {
             ));
         }
         let origin = parse_origin(&self.origin)?;
+        if self.new_context == Some(true) && self.mode != ExtractMode::CdpAttach
+            || self.page_ref.is_some() && self.mode == ExtractMode::HttpIsolated
+        {
+            return Err(invalid("These options require an owned browser page"));
+        }
+        if self
+            .base_url
+            .as_deref()
+            .is_some_and(|text| safe_base_url(text, &origin).is_none())
+        {
+            return Err(invalid("The base URL must belong to the authorized origin"));
+        }
         match self.mode {
             ExtractMode::PageHtml | ExtractMode::CdpAttach
                 if self.url.is_some()
@@ -124,6 +168,16 @@ impl ExtractRequest {
             _ => Ok(origin),
         }
     }
+}
+
+pub(super) fn safe_base_url(text: &str, origin: &reqwest::Url) -> Option<reqwest::Url> {
+    let mut url = reqwest::Url::parse(text).ok()?;
+    if url.origin() != origin.origin() || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url)
 }
 
 #[doc(hidden)]

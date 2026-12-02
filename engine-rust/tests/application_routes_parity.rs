@@ -237,6 +237,10 @@ fn application_composes_auth_once_and_keeps_legacy_protection_after_token_loss()
             };
             if case["name"] == "config-read" {
                 assert_eq!(body["root"], root.to_string_lossy().as_ref());
+                assert_eq!(body["support_url"], "/api/support");
+                body.as_object_mut()
+                    .ok_or("Config missing")?
+                    .remove("support_url");
                 body["root"] = "<fixture-root>".into();
             }
             let mut expected = case["body"].clone();

@@ -1,6 +1,38 @@
 use super::*;
 use ci::release_signing as signing;
 use std::io::{Read, Write};
+
+#[test]
+fn desktop_embeds_its_startup_page_and_uses_the_platform_shell_name() -> ci::Result<()> {
+    let desktop = root().join("desktop");
+    let shell = desktop.join("src-tauri");
+    let config: Value = serde_json::from_slice(&fs::read(shell.join("tauri.conf.json"))?)?;
+    let linux: Value = serde_json::from_slice(&fs::read(shell.join("tauri.linux.conf.json"))?)?;
+    assert_eq!(config["build"]["frontendDist"], "../ui");
+    assert_eq!(config["mainBinaryName"], "Numera Browser");
+    assert_eq!(linux["mainBinaryName"], "numera");
+    assert_eq!(config["app"]["windows"][0]["backgroundColor"], "#0a0c11");
+    let splash = fs::read_to_string(shell.join("../ui/index.html"))?;
+    assert!(
+        splash.contains("window.numeraError") && splash.contains("<title>Numera Browser</title>")
+    );
+    assert!(!splash.contains("src=\"") && !splash.contains("href=\""));
+    let product = include_str!("../../src/product.rs");
+    assert!(!product.contains("frontendDist"));
+    assert!(!desktop.join(".cargo").exists() && !shell.join(".cargo").exists());
+    for setting in [
+        product.to_owned(),
+        fs::read_to_string(root().join(".github/workflows/native-ci.yml"))?,
+        fs::read_to_string(root().join(".github/workflows/desktop-contracts.yml"))?,
+        fs::read_to_string(root().join(".github/workflows/release.yml"))?,
+    ] {
+        assert!(setting.contains("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"));
+        assert!(setting.contains("CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS"));
+        assert!(setting.contains("-C target-feature=+crt-static"));
+    }
+    Ok(())
+}
+
 pub(super) fn build() -> ci::Result<(Temp, BTreeMap<String, String>, Value)> {
     let tmp = Temp::new("release-identity")?;
     tmp.write("dashboard/package.json", br#"{"version":"0.36.0"}"#)?;
@@ -18,7 +50,7 @@ pub(super) fn build() -> ci::Result<(Temp, BTreeMap<String, String>, Value)> {
 }
 pub(super) fn engines(tmp: &Temp) -> TestResult {
     for name in if cfg!(windows) {
-        ["numera.exe", "engine/numera-engine.exe"]
+        ["Numera Browser.exe", "engine/numera-engine.exe"]
     } else {
         ["numera", "engine/numera-engine"]
     } {

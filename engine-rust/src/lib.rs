@@ -56,6 +56,7 @@ mod python_random;
 pub mod read_view;
 pub mod runtime_log;
 pub mod storage;
+mod support_info;
 pub mod validation;
 pub(crate) mod validation_identity;
 pub mod vault;

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const VIEWS: [(&str, &str); 9] = [
+pub const VIEWS: [(&str, &str); 10] = [
     ("profiles", "Profiles"),
     ("health", "Health"),
     ("engines", "Engines"),
@@ -11,6 +11,7 @@ pub const VIEWS: [(&str, &str); 9] = [
     ("automation", "Automation"),
     ("workflows", "Workflows"),
     ("settings", "Settings"),
+    ("help", "Help"),
 ];
 pub const ENGINES: [(&str, &str); 4] = [
     ("cloak", "CloakBrowser"),

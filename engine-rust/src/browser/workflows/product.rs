@@ -5,14 +5,14 @@ use crate::{
     browser::automation::{Automation, invalid},
     integrations::{
         self, scrapling,
-        worker_protocol::{ExtractRequest, ExtractStatus, SCHEMA_VERSION, parse_origin},
+        worker_protocol::{ExtractRequest, ExtractStatus, Failure, SCHEMA_VERSION, parse_origin},
     },
     storage::{atomic, locks::DataLock, repo::RepoError},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -28,7 +28,7 @@ pub enum Mode {
     Extract,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProductWorkflowDefinition {
     pub id: String,
@@ -43,7 +43,7 @@ pub struct ProductWorkflowDefinition {
     pub steps: Vec<ProductStep>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProductStep {
     pub origin: String,
@@ -71,7 +71,12 @@ pub struct ProductWorkflowRun {
     pub finished_at: Option<f64>,
     pub cancelled: bool,
     pub per_profile_results: Vec<ProductProfileResult>,
+    #[serde(default)]
     pub artifacts: Vec<Value>,
+    #[serde(default)]
+    pub failure_code: Option<Failure>,
+    #[serde(default)]
+    pub result_expires_at: Option<f64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -79,6 +84,8 @@ pub struct ProductProfileResult {
     pub profile_id: String,
     pub outcome: WorkflowOutcome,
     pub steps: Vec<ProductStepResult>,
+    #[serde(default)]
+    pub failure_code: Option<Failure>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -90,7 +97,11 @@ pub struct ProductStepResult {
     pub truncated: bool,
     #[serde(default)]
     pub artifact_index: Option<usize>,
+    #[serde(default)]
+    pub failure_code: Option<Failure>,
 }
+
+pub(crate) use results::error_code as result_error_code;
 
 pub struct ProductStore<'a>(pub &'a Path);
 impl ProductStore<'_> {
@@ -157,6 +168,14 @@ impl ProductStore<'_> {
         definition: &ProductWorkflowDefinition,
         now: f64,
     ) -> io::Result<ProductWorkflowRun> {
+        let lock = self.definitions_lock()?;
+        let _guard = lock.acquire_configured()?;
+        if &self.load(&definition.id)? != definition {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Workflow definition changed before run admission; reload it and try again",
+            ));
+        }
         let run = ProductWorkflowRun {
             run_id: integrations::id()?,
             workflow_id: definition.id.clone(),
@@ -170,6 +189,10 @@ impl ProductStore<'_> {
             cancelled: false,
             per_profile_results: vec![],
             artifacts: vec![],
+            failure_code: None,
+            result_expires_at: definition
+                .retain_results
+                .then_some(now + results::TTL_SECONDS),
         };
         let path = self.run_path(&run.run_id)?;
         write(&path, &run)?;
@@ -185,7 +208,7 @@ impl ProductStore<'_> {
         Ok(runs)
     }
 
-    fn load_run(&self, id: &str) -> io::Result<ProductWorkflowRun> {
+    pub(super) fn load_run(&self, id: &str) -> io::Result<ProductWorkflowRun> {
         let path = self.run_path(id)?;
         let mut run: ProductWorkflowRun = read(&path)?;
         if run.run_id != id {
@@ -225,10 +248,15 @@ impl ProductStore<'_> {
         browser: &Automation<'_>,
         definition: &ProductWorkflowDefinition,
         ids: &[String],
+        page_bindings: &BTreeMap<String, String>,
         mut run: ProductWorkflowRun,
         mut interrupt: impl FnMut() -> bool,
     ) -> Result<ProductWorkflowRun, RepoError> {
         let path = self.run_path(&run.run_id)?;
+        let retained = self
+            .0
+            .join("product-workflow-results")
+            .join(format!("{}.json", run.run_id));
         let end = Instant::now() + BUDGET;
         let mut cancelled = || {
             interrupt()
@@ -241,6 +269,7 @@ impl ProductStore<'_> {
                 profile_id: profile.clone(),
                 outcome: WorkflowOutcome::Failed,
                 steps: vec![],
+                failure_code: None,
             };
             if cancelled() {
                 row.outcome = WorkflowOutcome::Cancelled;
@@ -263,31 +292,45 @@ impl ProductStore<'_> {
                             )
                             .into())
                         } else {
-                            let input: ExtractRequest = serde_json::from_value(json!({"profile_id":profile,"origin":step.origin,"selector":step.selector,"deadline_ms":deadline_ms})).map_err(io::Error::other)?;
+                            let input: ExtractRequest = serde_json::from_value(json!({"profile_id":profile,"origin":step.origin,"selector":step.selector,"page_ref":page_bindings.get(profile),"deadline_ms":deadline_ms})).map_err(io::Error::other)?;
                             scrapling::extract(self.0, browser, input, &mut cancelled)
                         };
-                        let (status, matches, truncated, artifact_index) = match extracted {
-                            Ok(extracted) => {
-                                let status = extracted.status;
-                                let matches = extracted.rows.iter().map(Vec::len).sum();
-                                let (artifact_index, truncated) =
-                                    results::append(&mut run, profile, index + 1, step, extracted)?;
-                                (status, matches, truncated, artifact_index)
-                            }
-                            Err(RepoError::Io(error)) => (
-                                match WorkflowOutcome::io(&error) {
-                                    WorkflowOutcome::Cancelled => ExtractStatus::Cancelled,
-                                    WorkflowOutcome::OutcomeUnknown => {
-                                        ExtractStatus::OutcomeUnknown
-                                    }
-                                    _ => ExtractStatus::Failed,
-                                },
-                                0,
-                                false,
-                                None,
-                            ),
-                            Err(_) => (ExtractStatus::Failed, 0, false, None),
-                        };
+                        let (status, matches, truncated, artifact_index, failure_code) =
+                            match extracted {
+                                Ok(extracted) => {
+                                    let status = extracted.status;
+                                    let failure_code = extracted.failure_code;
+                                    let matches = extracted.rows.iter().map(Vec::len).sum();
+                                    let (artifact_index, truncated) = results::append(
+                                        &mut run,
+                                        profile,
+                                        index + 1,
+                                        step,
+                                        extracted,
+                                    )?;
+                                    (status, matches, truncated, artifact_index, failure_code)
+                                }
+                                Err(RepoError::Io(error)) => (
+                                    match WorkflowOutcome::io(&error) {
+                                        WorkflowOutcome::Cancelled => ExtractStatus::Cancelled,
+                                        WorkflowOutcome::OutcomeUnknown => {
+                                            ExtractStatus::OutcomeUnknown
+                                        }
+                                        _ => ExtractStatus::Failed,
+                                    },
+                                    0,
+                                    false,
+                                    None,
+                                    Some(Failure::from_io(&error)),
+                                ),
+                                Err(_) => (
+                                    ExtractStatus::Failed,
+                                    0,
+                                    false,
+                                    None,
+                                    Some(Failure::RuntimeInvalid),
+                                ),
+                            };
                         let outcome = match status {
                             ExtractStatus::Succeeded => WorkflowOutcome::Succeeded,
                             ExtractStatus::Cancelled => WorkflowOutcome::Cancelled,
@@ -301,15 +344,20 @@ impl ProductStore<'_> {
                             matches,
                             truncated,
                             artifact_index,
+                            failure_code,
                         });
+                        row.failure_code = failure_code;
                         if outcome != WorkflowOutcome::Succeeded {
                             break;
                         }
                     }
                     row.outcome =
                         WorkflowOutcome::aggregate(row.steps.iter().map(|step| step.outcome));
+                } else {
+                    row.failure_code = Some(Failure::ProfileBusy);
                 }
             }
+            run.failure_code = run.failure_code.or(row.failure_code);
             run.per_profile_results.push(row);
             // Preserve settled profile results before admitting another profile. A
             // concurrent cancellation remains authoritative at every checkpoint.
@@ -320,7 +368,7 @@ impl ProductStore<'_> {
                 return Ok(saved);
             }
             run.cancelled |= saved.cancelled;
-            results::persist(&path, &run)?;
+            results::persist(&path, &retained, &run)?;
         }
         let finished = crate::native_entry::now()?;
         let lock = DataLock::for_file(&path)?;
@@ -339,10 +387,19 @@ impl ProductStore<'_> {
         if run.cancelled && outcome != WorkflowOutcome::OutcomeUnknown {
             outcome = WorkflowOutcome::Cancelled;
         }
+        if outcome == WorkflowOutcome::Failed
+            && run
+                .per_profile_results
+                .iter()
+                .flat_map(|row| &row.steps)
+                .any(|step| step.outcome == WorkflowOutcome::Succeeded)
+        {
+            outcome = WorkflowOutcome::Partial;
+        }
         run.outcome = Some(outcome);
         run.status = RunStatus::Completed;
         run.finished_at = Some(finished);
-        results::persist(&path, &run)?;
+        results::persist(&path, &retained, &run)?;
         Ok(run)
     }
 }
@@ -405,7 +462,7 @@ fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
     atomic::write_bytes(path, &bytes)
 }
 
-fn read<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
+pub(super) fn read<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     if !path.symlink_metadata()?.file_type().is_file() {
         return Err(invalid("Workflow must be a regular file"));
     }

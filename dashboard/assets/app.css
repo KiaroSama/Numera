@@ -679,6 +679,27 @@ html[data-theme-sweep]::view-transition-old(numera-theme-sweep) { display: none;
 .ps-set-card .ps-btn { min-height: 44px; margin: 0 4px 4px 0; }
 .ps-set-card .ps-code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ps-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Stack support sections; keep each address readable and selectable on narrow screens. */
+.ps-help { display: grid; gap: 16px; max-width: 920px; }
+.ps-help-card { min-width: 0; padding: 16px; background: var(--surface-panel); border: 1px solid var(--border-strong); border-radius: var(--radius); }
+.ps-help-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.ps-help-header span, .ps-help-card p, .ps-donate-table th span { color: var(--text-secondary); }
+.ps-help-card p { max-width: 68ch; line-height: 1.55; }
+.ps-help-card h2 { margin: 0; font-size: 18px; }
+.ps-help-links, .ps-donate-address { display: flex; flex-wrap: wrap; gap: 8px; }
+.ps-help-links .ps-btn, .ps-donate-address .ps-btn { min-height: 44px; min-width: 44px; }
+.ps-help-links .ps-btn { text-decoration: none; }
+.ps-btn.ps-help-mobile { display: none; }
+@media (max-width: 860px) {
+  .ps-btn.ps-help-mobile { display: inline-flex; min-height: 44px; min-width: 44px; }
+}
+.ps-donate-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.ps-donate-table th, .ps-donate-table td { padding: 8px; text-align: start; vertical-align: middle; border-top: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
+.ps-donate-table th:first-child { width: 32%; }
+.ps-donate-table th span { display: block; margin-top: 4px; font-weight: 400; }
+.ps-donate-address { align-items: center; justify-content: space-between; }
+.ps-donate-address code { min-width: 0; }
 @media (pointer: coarse) {
   .ps-bulkbar button, .ps-actions button, .ps-release-preferences button { min-width: 44px; min-height: 44px; }
 }

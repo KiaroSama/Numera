@@ -35,7 +35,7 @@ fn icon_at(name: &str, size: u8) -> String {
         "workflows" => "M3 3h6v6H3zM15 15h6v6h-6zM6 9v9h9",
         "partial" => "M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16m-4 8h8",
         "clock" => "M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16v5l3 3",
-        "question" => {
+        "question" | "help" => {
             "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18m-2.5 6a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.7m0 3h.01"
         }
         "settings" => {
@@ -401,6 +401,13 @@ pub fn app(a: &App) -> String {
         ));
     }
     o.push_str(&button(
+        "nav",
+        "help",
+        "Help",
+        "ps-btn ghost ps-help-mobile",
+        false,
+    ));
+    o.push_str(&button(
         "commands",
         "",
         &icon_at("command", 15),
@@ -498,6 +505,7 @@ pub fn view(a: &App) -> String {
         "automation" => automation(a),
         "workflows" => parity::workflows(a),
         "settings" => settings(a),
+        "help" => help::help(a),
         v => format!(
             r#"<div class="ps-empty"><h2>{}</h2><p>This view is not available.</p></div>"#,
             escape(v)
@@ -539,3 +547,6 @@ mod release;
 
 #[path = "render_parity.rs"]
 mod parity;
+
+#[path = "render_help.rs"]
+mod help;

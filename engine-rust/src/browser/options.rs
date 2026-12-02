@@ -81,23 +81,48 @@ pub fn build(
     extensions: &[String],
     relay: Option<&str>,
 ) -> io::Result<Value> {
-    validate_backend(profile, backend)?;
     let proxy = match &profile.proxy {
         None => Value::Null,
         Some(proxy) => {
             let options = proxy.to_playwright();
             if let Some(relay) = relay {
                 json!({"server":relay})
-            } else if options.get("username").is_some() || options.get("password").is_some() {
+            } else if options.get("username").is_some()
+                || options.get("password").is_some()
+                || options["server"]
+                    .as_str()
+                    .is_some_and(|server| server.starts_with("https://"))
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "Authenticated proxy requires a native relay endpoint",
+                    "HTTPS or authenticated proxy requires a native relay endpoint",
                 ));
             } else {
                 options
             }
         }
     };
+    build_prepared(
+        profile,
+        backend,
+        user_data_dir,
+        headless,
+        extra_args,
+        extensions,
+        proxy,
+    )
+}
+
+pub(crate) fn build_prepared(
+    profile: &Profile,
+    backend: &str,
+    user_data_dir: &str,
+    headless: bool,
+    extra_args: &[String],
+    extensions: &[String],
+    proxy: Value,
+) -> io::Result<Value> {
+    validate_backend(profile, backend)?;
     let fp = &profile.fingerprint;
     if backend == "camoufox" {
         let mut options = json!({"headless":headless, "os":fp.os, "locale":fp.locale, "persistent_context":true, "user_data_dir":user_data_dir, "profile_id":profile.id, "profile_seed":fp.seed});

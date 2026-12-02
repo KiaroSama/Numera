@@ -1,7 +1,7 @@
 # Optional Scrapling parser runtime
 
 This lock contains the complete parser-only dependency set for the reviewed
-Scrapling 0.5.1 integration. It installs no fetcher, browser, shell, or AI extras.
+Scrapling 0.5.2 integration. It installs no fetcher, browser, shell, or AI extras.
 The native browser still owns navigation, identity, cookies, proxy selection,
 and process cleanup. A Python virtual environment isolates dependencies; it is
 not an operating system security sandbox.
@@ -10,7 +10,7 @@ The approved wheel hashes come from these exact official PyPI release records:
 
 | Package | Version | Release metadata |
 | --- | --- | --- |
-| Scrapling | 0.5.1 | <https://pypi.org/pypi/scrapling/0.5.1/json> |
+| Scrapling | 0.5.2 | <https://pypi.org/pypi/scrapling/0.5.2/json> |
 | cssselect | 1.6.0 | <https://pypi.org/pypi/cssselect/1.6.0/json> |
 | frostwork | 0.2.2 | <https://pypi.org/pypi/frostwork/0.2.2/json> |
 | lxml | 6.2.1 | <https://pypi.org/pypi/lxml/6.2.1/json> |
@@ -46,8 +46,11 @@ and each parser package's version, wheel name, approved wheel SHA-256, and
 official source URL. The wheel digests describe installation inputs; they do
 not claim continuous attestation of every installed file or of the host Python
 installation. No page HTML, extraction rows, credentials, or proxy data enter
-the receipt. Existing generations without a receipt remain usable and report
-an unrecorded provenance state; their provenance is never invented.
+the receipt. Status marks an active generation without a matching receipt as
+broken. Apply installs a separate generation without moving any existing venv.
+The receipt also records the Python ABI, interpreter source, host architecture,
+and whether the installed venv can import `RemoteSession`. The parser-only lock
+expects that import to be unavailable.
 
 ## Updating the lock
 

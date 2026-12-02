@@ -17,28 +17,15 @@ pub(crate) fn scrapling_command(
     cancelled: impl FnMut() -> bool,
 ) -> Result<Value, RepoError> {
     let text = |name| args.get(name).and_then(Value::as_str);
-    Ok(match text("scrapling_command") {
+    let operation = if text("command") == Some("extract") {
+        Some("extract")
+    } else {
+        text("scrapling_command")
+    };
+    Ok(match operation {
         Some("status") => scrapling_updates::status(root)?,
         Some("extract") => {
-            let fields = [
-                "schema_version",
-                "job_id",
-                "profile_id",
-                "mode",
-                "origin",
-                "url",
-                "selector",
-                "selectors",
-                "max_bytes",
-                "deadline_ms",
-            ]
-            .into_iter()
-            .filter_map(|field| {
-                args.get(field)
-                    .filter(|value| !value.is_null())
-                    .map(|value| (field.to_owned(), value.clone()))
-            })
-            .collect::<Map<_, _>>();
+            let fields = extraction_fields(args);
             let request = serde_json::from_value(Value::Object(fields))
                 .map_err(|_| invalid("Invalid extraction request"))?;
             serde_json::to_value(scrapling::extract(root, browser, request, cancelled)?)
@@ -54,6 +41,33 @@ pub(crate) fn scrapling_command(
         },
         _ => return Err(invalid("Unknown Scrapling command").into()),
     })
+}
+
+pub(crate) fn extraction_fields(args: &Map<String, Value>) -> Map<String, Value> {
+    [
+        "schema_version",
+        "job_id",
+        "profile_id",
+        "mode",
+        "origin",
+        "url",
+        "selector",
+        "selectors",
+        "max_bytes",
+        "deadline_ms",
+        "page_ref",
+        "base_url",
+        "new_context",
+        "extract_links",
+        "adaptive",
+    ]
+    .into_iter()
+    .filter_map(|field| {
+        args.get(field)
+            .filter(|value| !value.is_null())
+            .map(|value| (field.to_owned(), value.clone()))
+    })
+    .collect()
 }
 
 pub(crate) fn id() -> std::io::Result<String> {

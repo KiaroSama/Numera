@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) async fn dispatch(act: &str, id: &str, a: &App) -> Result<bool, ApiError> {
     match act {
+        "copy-text" => copy(id).await?,
         "copy-engine-install" => {
             if let Some(command) = render::engine_install_command(id) {
                 copy(command).await?;

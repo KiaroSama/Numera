@@ -4,7 +4,7 @@
 
 The updater handles complete, signed portable release generations. A generation contains the shell, Rust manager, browser worker, dashboard and notices. Available browser resources vary by platform. Source checkouts, containers, installer-based deployments and CLI-only archives update through their own installation routes.
 
-`numera-engine update config` reads or changes local update preferences. In 0.38.1,
+`numera-engine update config` reads or changes local update preferences. In 0.39.0,
 CLI and HTTP checks use the same authenticated loopback desktop bridge. Without
 that bridge, a check reports `unavailable` and `checked: false`; remote versions
 are unknown. A signed check distinguishes `available`, `current` and
@@ -26,6 +26,8 @@ When automatic app updates are enabled, the desktop can download and install a s
 
 Keep enough writable space for the archive, expanded files and rollback. Managed files changed outside the supported release process can prevent verification. Do not bypass that refusal by deleting manifests or clearing ownership records.
 
+On Windows, the 0.38.1 portable updater expects `numera.exe` and cannot install the renamed `Numera Browser.exe` from 0.39.0. Close the old app and extract the verified new archive to a separate folder. If you use a portable `data` folder beside the old executable, copy it into the new folder before starting the new app. Keep the original until you have checked your profiles and settings.
+
 ### Browser updates
 
 The manager tracks the driver and browser versions bundled with each portable release. A manager update can also update these matched binaries. Explicit external browser paths remain user-managed. The `numera_core_v2` provider reports NCB-2 compatibility separately; this release does not supply a Numera Core Browser binary. See the [architecture](architecture.md#product-and-runtime-boundary).
@@ -34,7 +36,7 @@ CloakBrowser's proprietary browser binary is not redistributed. First acquisitio
 
 ### Scrapling updates
 
-Scrapling is an optional extraction worker with its own update controls in **Engines**. **Check for updates** reads metadata without installing. **Update now** verifies the selected runtime and checks its health before switching the active version. In-flight extraction keeps its original runtime, and a failed runtime health check can restore the known-good version. The **Automatic updates** preference applies to Scrapling only.
+Scrapling 0.5.2 is an optional extraction worker with its own update controls in **Engines**. **Check for updates** reads metadata without installing. **Update now** verifies the selected runtime and checks its health before switching the active version. In-flight extraction keeps its original runtime, and a failed runtime health check can restore the known-good version. When runtime health is **broken**, use **Repair runtime** to reinstall and verify it. The **Automatic updates** preference applies to Scrapling only.
 
 ## What is signed
 
@@ -78,7 +80,7 @@ openssl dgst -sha256 numera-your-platform-actual-source-sha.tar.gz
 Windows can also inspect the final executable's publisher signature:
 
 ```powershell
-Get-AuthenticodeSignature -LiteralPath '.\Numera Browser\numera.exe'
+Get-AuthenticodeSignature -LiteralPath '.\Numera Browser\Numera Browser.exe'
 ```
 
 A valid file signature does not make a self-signed certificate publicly trusted.
@@ -98,7 +100,7 @@ Bash:
 
 ```bash
 set -euo pipefail
-asset=numera-browser-0.38.1-linux-x64-portable.zip
+asset=numera-browser-0.39.0-linux-x64-portable.zip
 openssl x509 -in code-signing-cert.pem -pubkey -noout -out trusted-publisher-key.pem
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature SHA256SUMS.sig SHA256SUMS
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature "$asset.sig" "$asset"
@@ -108,7 +110,7 @@ awk -v asset="$asset" '$2 == asset { print }' SHA256SUMS | sha256sum --check --s
 PowerShell 7 (with OpenSSL on `PATH`):
 
 ```powershell
-$asset = 'numera-browser-0.38.1-windows-x64.msi'
+$asset = 'numera-browser-0.39.0-windows-x64.msi'
 openssl x509 -in code-signing-cert.pem -pubkey -noout -out trusted-publisher-key.pem
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the trusted certificate' }
 openssl dgst -sha256 -verify trusted-publisher-key.pem -signature SHA256SUMS.sig SHA256SUMS

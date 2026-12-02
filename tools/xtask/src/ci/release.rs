@@ -450,7 +450,7 @@ where
 {
     let clean = super::release_signing::tool_environment(environment, "identity");
     for relative in if cfg!(windows) {
-        ["numera.exe", "engine/numera-engine.exe"]
+        ["Numera Browser.exe", "engine/numera-engine.exe"]
     } else {
         ["numera", "engine/numera-engine"]
     } {

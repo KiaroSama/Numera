@@ -109,6 +109,9 @@ jobs:
         run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 1800 --idle 300 -- cargo run --manifest-path tools/xtask/Cargo.toml --locked -- provision-resources "${{ runner.temp }}/numera-resources"
       - name: Build unsigned native desktop installers and portable server
         shell: bash
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+          CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
         run: |
           set -euo pipefail
           args=(--no-bundled-browsers)
@@ -118,11 +121,12 @@ jobs:
         shell: bash
         run: |
           suffix=''
-          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          shell='numera'
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; shell='Numera Browser.exe'; fi
           for bin in numera-engine numera-browser-runtime; do
             cargo run --manifest-path tools/xtask/Cargo.toml --locked -- verify-binary --executable "engine-rust/target/release/$bin$suffix" --target "${{ matrix.platform }}"
           done
-          cargo run --manifest-path tools/xtask/Cargo.toml --locked -- verify-binary --executable "build/native-product/Numera Browser/numera$suffix" --target "${{ matrix.platform }}"
+          cargo run --manifest-path tools/xtask/Cargo.toml --locked -- verify-binary --executable "build/native-product/Numera Browser/$shell" --target "${{ matrix.platform }}"
           version=$(jq -er '.version' desktop/src-tauri/tauri.conf.json)
           cargo run --manifest-path tools/xtask/Cargo.toml --locked -- cli-package --target "${{ matrix.platform }}" --version "$version" --bin-dir engine-rust/target/release --out build/native-product/cli
       - name: Preserve complete failed native packaging evidence
@@ -282,7 +286,7 @@ jobs:
       - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 9 build/xtask-unit.log -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --bin numera-xtask -- --test-threads=2 --color=never
       - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 900 --idle 180 -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --test dependency_update_regressions -- --test-threads=2 --color=never
       - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci owned --wall 900 --idle 180 -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --test signing_inventory_regressions -- --test-threads=2 --color=never
-      - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 643 build/source-ci.log -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --test source_ci -- --test-threads=2 --color=never
+      - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 644 build/source-ci.log -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --test source_ci -- --test-threads=2 --color=never
       - run: cargo run --manifest-path tools/xtask/Cargo.toml --locked -- ci counted-tests 123 build/source-acceptance.log -- cargo test --manifest-path tools/xtask/Cargo.toml --locked --test source_acceptance -- --test-threads=2 --color=never
 
   functional:

@@ -104,8 +104,9 @@ jobs:
           set -euo pipefail
           stage='release-input/Numera Browser'
           suffix=''
-          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          for file in "numera$suffix" "engine/numera-engine$suffix" "engine/numera-browser-runtime$suffix"; do
+          shell='numera'
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; shell='Numera Browser.exe'; fi
+          for file in "$shell" "engine/numera-engine$suffix" "engine/numera-browser-runtime$suffix"; do
             cargo run --manifest-path tools/xtask/Cargo.toml --locked -- verify-binary --executable "$stage/$file" --target "$PLATFORM"
             "$stage/$file" --build-info | jq -e --arg sha "$GITHUB_SHA" --arg version "$RELEASE_VERSION" \
               '.source_sha == $sha and .version == $version and .product == "Numera Browser"'
@@ -113,10 +114,6 @@ jobs:
       - name: Install reviewed WiX bundler front end
         if: runner.os == 'Windows'
         uses: ./.github/actions/native-packaging-tools
-      - name: Restore the verified dashboard for WiX bundling
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: Copy-Item -LiteralPath 'release-input/Numera Browser/engine/web' -Destination 'dashboard/dist' -Recurse
       - name: Authenticode-sign the portable executables
         if: runner.os == 'Windows'
         uses: ./.github/actions/numera-authenticode
@@ -130,6 +127,8 @@ jobs:
         env:
           TARGET_TRIPLE: ${{ matrix.triple }}
           PLATFORM: ${{ matrix.platform }}
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+          CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -137,13 +136,13 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'numera-signed-tauri'
           $release = Join-Path $target "$env:TARGET_TRIPLE/release"
           New-Item -ItemType Directory -Path $release | Out-Null
-          Copy-Item -LiteralPath "$stage/numera.exe" -Destination "$release/numera.exe"
+          Copy-Item -LiteralPath "$stage/Numera Browser.exe" -Destination "$release/Numera Browser.exe"
           $env:CARGO_TARGET_DIR = $target
           $config = Join-Path $env:RUNNER_TEMP 'signed-tauri.json'
           @{bundle = @{targets = @('msi'); resources = @{ "$stage/engine" = 'engine/' }}} |
             ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $config -Encoding utf8NoBOM
           Push-Location desktop
-          try { cargo tauri bundle --bundles msi --target $env:TARGET_TRIPLE --config $config }
+          try { cargo tauri bundle --bundles msi --no-binary-patching --target $env:TARGET_TRIPLE --config $config }
           finally { Pop-Location }
           $msi = @(Get-ChildItem -LiteralPath "$release/bundle/msi" -Filter '*.msi' -File)
           if ($msi.Count -ne 1) { throw 'Expected exactly one MSI from the signed stage' }

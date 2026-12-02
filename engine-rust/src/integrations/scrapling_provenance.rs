@@ -12,6 +12,10 @@ use std::{
 pub(super) const REQUIREMENTS: &str =
     include_str!("../../requirements/scrapling-parser/requirements.txt");
 pub(super) const INSPECT: &str = include_str!("scrapling_provenance.py");
+pub(super) fn verify_bootstrap(output: &[u8]) -> io::Result<()> {
+    let python: PythonIdentity = serde_json::from_slice(output).map_err(|_| invalid())?;
+    supported_python(&python).map(|_| ())
+}
 pub(super) const MANIFEST: &str = "numera-runtime-provenance.json";
 pub(super) const MAX_REPORT: usize = 1024 * 1024;
 
@@ -21,6 +25,9 @@ pub(super) struct PythonIdentity {
     version: String,
     implementation: String,
     cache_tag: String,
+    abi: String,
+    interpreter_platform: String,
+    supported_build: bool,
     system: String,
     machine: String,
     executable_sha256: String,
@@ -31,13 +38,15 @@ pub(super) struct PythonIdentity {
 struct Inspection {
     python: PythonIdentity,
     packages: BTreeMap<String, String>,
+    fetchers_available: bool,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Dependency {
     name: String,
     version: String,
+    #[serde(rename = "wheel_filename")]
     artifact: String,
     sha256: String,
     source: String,
@@ -53,6 +62,15 @@ pub(super) struct Provenance {
     python: PythonIdentity,
     bootstrap_tools: BTreeMap<String, String>,
     dependencies: Vec<Dependency>,
+    scrapling_version: String,
+    platform: String,
+    arch: String,
+    python_implementation: String,
+    python_version: String,
+    python_abi: String,
+    python_executable_source: String,
+    packages: Vec<Dependency>,
+    pub(super) fetchers_available: bool,
 }
 
 struct Locked {
@@ -180,6 +198,7 @@ pub(super) fn validate(
     inspection: &[u8],
     wheel: &Path,
     source: &str,
+    executable_source: &str,
 ) -> io::Result<Provenance> {
     if report.len() > MAX_REPORT || inspection.len() > 64 * 1024 {
         return Err(invalid());
@@ -187,18 +206,8 @@ pub(super) fn validate(
     let expected = locked()?;
     let report: Value = serde_json::from_slice(report).map_err(|_| invalid())?;
     let snapshot: Inspection = serde_json::from_slice(inspection).map_err(|_| invalid())?;
-    let version = snapshot
-        .python
-        .version
-        .split('.')
-        .map(str::parse::<u32>)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| invalid())?;
+    let (platform, arch) = supported_python(&snapshot.python)?;
     if report["version"] != "1"
-        || version.len() != 3
-        || version[0] != 3
-        || version[1] < 11
-        || snapshot.python.implementation != "cpython"
         || !hash(&snapshot.python.executable_sha256)
         || report["environment"]["python_full_version"] != snapshot.python.version
         || report["environment"]["implementation_name"] != snapshot.python.implementation
@@ -294,20 +303,142 @@ pub(super) fn validate(
         captured_at_utc: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         requirements_sha256: digest(REQUIREMENTS.as_bytes()),
         worker_sha256: digest(include_bytes!("scrapling_worker.py")),
+        scrapling_version: super::VERSION.into(),
+        platform: platform.into(),
+        arch: arch.into(),
+        python_implementation: snapshot.python.implementation.clone(),
+        python_version: snapshot.python.version.clone(),
+        python_abi: snapshot.python.abi.clone(),
+        python_executable_source: executable_source.into(),
+        fetchers_available: snapshot.fetchers_available,
         python: snapshot.python,
         bootstrap_tools,
+        packages: dependencies.clone(),
         dependencies,
     })
 }
 
-pub(super) fn status(runtime: &Path) -> Value {
-    let path = runtime.join(MANIFEST);
-    match read_bounded(&path, 64 * 1024)
-        .and_then(|bytes| serde_json::from_slice::<Provenance>(&bytes).map_err(|_| invalid()))
+fn architecture(machine: &str) -> Option<&'static str> {
+    match machine.to_ascii_lowercase().as_str() {
+        "x86_64" | "amd64" => Some("x64"),
+        "aarch64" | "arm64" => Some("arm64"),
+        _ => None,
+    }
+}
+
+fn supported_python(python: &PythonIdentity) -> io::Result<(&'static str, &'static str)> {
+    let unsupported = || {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Scrapling requires a supported 64-bit CPython 3.11-3.15 build on Windows or Linux",
+        )
+    };
+    let version = python
+        .version
+        .split('.')
+        .map(str::parse::<u32>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| unsupported())?;
+    let platform = match python.system.as_str() {
+        "Windows" => "windows",
+        "Linux" => "linux",
+        _ => return Err(unsupported()),
+    };
+    let arch = architecture(&python.machine).ok_or_else(unsupported)?;
+    if !matches!(version.as_slice(), [3, 11..=15, _])
+        || python.implementation != "cpython"
+        || !python.supported_build
+        || python.abi.is_empty()
+        || !python
+            .interpreter_platform
+            .starts_with(if platform == "windows" {
+                "win-"
+            } else {
+                "linux-"
+            })
+        || python
+            .interpreter_platform
+            .rsplit('-')
+            .next()
+            .and_then(architecture)
+            != Some(arch)
     {
-        Ok(provenance) if provenance.schema_version == 1 => {
-            json!({"state":"recorded","manifest":provenance})
+        return Err(unsupported());
+    }
+    Ok((platform, arch))
+}
+
+pub(super) fn load(runtime: &Path) -> io::Result<Provenance> {
+    let bytes = read_bounded(&runtime.join(MANIFEST), 64 * 1024)?;
+    let record: Provenance = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let expected = locked()?;
+    let (platform, arch) = supported_python(&record.python)?;
+    let mut seen = BTreeSet::new();
+    if record.schema_version != 1
+        || record.scrapling_version != super::VERSION
+        || record.requirements_sha256 != digest(REQUIREMENTS.as_bytes())
+        || !hash(&record.worker_sha256)
+        || !hash(&record.python.executable_sha256)
+        || record.platform != platform
+        || record.arch != arch
+        || record.python_implementation != record.python.implementation
+        || record.python_version != record.python.version
+        || record.python_abi != record.python.abi
+        || !matches!(
+            record.python_executable_source.as_str(),
+            "system_path" | "configured"
+        )
+        || record.packages != record.dependencies
+        || record.packages.len() != expected.len()
+        || record.packages.iter().any(|package| {
+            !seen.insert(package.name.as_str())
+                || !expected.get(&package.name).is_some_and(|pin| {
+                    package.version == pin.version
+                        && pin.hashes.contains(&package.sha256)
+                        && (package.name != "scrapling" || package.artifact == super::WHEEL)
+                })
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(record)
+}
+
+pub(super) fn verify_interpreter(record: &Provenance, interpreter: &Path) -> io::Result<()> {
+    const MAX_EXECUTABLE: u64 = 64 * 1024 * 1024;
+    let metadata = interpreter.metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_EXECUTABLE {
+        return Err(invalid());
+    }
+    let mut executable = fs::File::open(interpreter)?;
+    let mut hash = Sha256::new();
+    let mut bytes = 0;
+    let mut buffer = [0; 8192];
+    loop {
+        let count = executable.read(&mut buffer)?;
+        if count == 0 {
+            break;
         }
+        bytes += count as u64;
+        if bytes > MAX_EXECUTABLE {
+            return Err(invalid());
+        }
+        hash.update(&buffer[..count]);
+    }
+    let observed = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    if observed != record.python.executable_sha256 {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(super) fn status(runtime: &Path) -> Value {
+    match load(runtime) {
+        Ok(provenance) => json!({"state":"recorded","manifest":provenance}),
         Err(error) if error.kind() == io::ErrorKind::NotFound => json!({"state":"unrecorded"}),
         _ => json!({"state":"invalid"}),
     }

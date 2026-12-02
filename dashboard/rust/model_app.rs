@@ -62,6 +62,8 @@ pub struct App {
     pub workflow_defs: Result<Value, String>,
     pub workflow_runs: Result<Value, String>,
     pub workflow_result: Value,
+    pub workflow_results: BTreeMap<String, Result<Value, String>>,
+    pub owned_pages: BTreeMap<String, Result<Vec<Value>, String>>,
     pub parity_form: Value,
     pub message: String,
     pub message_error: bool,
@@ -129,6 +131,8 @@ impl Default for App {
             workflow_defs: Ok(Value::Null),
             workflow_runs: Ok(Value::Null),
             workflow_result: Value::Null,
+            workflow_results: BTreeMap::new(),
+            owned_pages: BTreeMap::new(),
             parity_form: json!({}),
             message: String::new(),
             message_error: false,
@@ -150,7 +154,45 @@ impl Default for App {
         }
     }
 }
+pub fn workflow_page_key(workflow: &str, profile: &str) -> String {
+    let safe = |value: &str| {
+        value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    };
+    if !(safe(workflow) && safe(profile)) {
+        return String::new();
+    }
+    format!("run_page_{}_{workflow}_{profile}", workflow.len())
+}
+
 impl App {
+    pub fn chromium_profile(&self, id: &str) -> bool {
+        self.profiles
+            .iter()
+            .find(|p| p["id"] == id)
+            .is_some_and(|p| {
+                let engine = s(p, "engine");
+                matches!(
+                    if engine.is_empty() {
+                        self.default_engine()
+                    } else {
+                        engine
+                    },
+                    "playwright" | "patchright" | "cloak"
+                )
+            })
+    }
+
+    pub fn owned_page(&self, profile: &str, page_ref: &str) -> Option<&Value> {
+        self.owned_pages
+            .get(profile)?
+            .as_ref()
+            .ok()?
+            .iter()
+            .find(|p| p["page_ref"] == page_ref)
+    }
+
     pub fn commit_profile(&mut self, mut saved: Value) {
         saved["_new"] = json!(false);
         if let Some(index) = self.profiles.iter().position(|p| p["id"] == saved["id"]) {

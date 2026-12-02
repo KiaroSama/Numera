@@ -12,14 +12,14 @@ source_test!(
             br#"{"name": "mine"}"#,
         )?;
         fs::write(stage.join("data/config.json"), b"{}")?;
-        fs::write(stage.join("numera.exe"), b"previous build")?;
+        fs::write(stage.join("Numera Browser.exe"), b"previous build")?;
         release::assemble_stage(&stage)?;
         assert_eq!(
             fs::read(stage.join("data/profiles/real.json"))?,
             br#"{"name": "mine"}"#
         );
         assert!(stage.join("data/config.json").is_file());
-        assert!(!stage.join("numera.exe").exists());
+        assert!(!stage.join("Numera Browser.exe").exists());
         Ok(())
     }
 );

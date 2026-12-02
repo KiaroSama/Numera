@@ -1,27 +1,112 @@
-"""Parse one bounded HTML document; this worker never owns a browser."""
+"""Extract bounded results from authorized HTML or a selected owned Chromium page."""
 import json
+import re
 import sys
 from importlib.metadata import version
+from urllib.parse import urljoin, urlsplit
 
+from lxml import html as lxml_html
 from scrapling.parser import Selector
+
+
+SNAPSHOT = r"""({origin, limit}) => {
+    if (location.origin !== origin || !document.documentElement) return null;
+    const html = document.documentElement.outerHTML;
+    const bytes = new Uint8Array(limit);
+    const {read, written} = new TextEncoder().encodeInto(html, bytes);
+    return [new TextDecoder().decode(bytes.subarray(0, written)), read < html.length, location.href];
+}"""
+
+
+def cdp_snapshot(request):
+    try:
+        from scrapling.fetchers import RemoteSession
+    except ImportError:
+        return 'cdp_runtime_missing', None
+    endpoint = request['endpoint']
+    url = urlsplit(endpoint)
+    if (url.scheme != 'ws' or url.hostname != '127.0.0.1' or not url.port
+            or url.username or url.password or url.query or url.fragment
+            or not re.fullmatch(r'/devtools/browser/[A-Za-z0-9-]+', url.path)):
+        return 'cdp_unavailable', None
+    try:
+        with RemoteSession(cdp_url=endpoint, new_context=request['new_context']) as remote:
+            # A separate context has no copy of the selected existing tab.
+            # Read that tab through a temporary CDP session, never by navigating it.
+            for context in remote.browser.contexts:
+                for page in context.pages:
+                    channel = context.new_cdp_session(page)
+                    try:
+                        if channel.send('Target.getTargetInfo')['targetInfo']['targetId'] != request['target']:
+                            continue
+                        result = page.evaluate(SNAPSHOT, {'origin': request['origin'], 'limit': request['html_limit']})
+                        return (None, result) if result else ('origin_denied', None)
+                    finally:
+                        channel.detach()
+            return 'page_closed', None
+    except Exception:
+        return 'cdp_unavailable', None
+
+
+def page_links(selector, base_url):
+    base = selector.css('base[href]::attr(href)').get()
+    if base:
+        base_url = urljoin(base_url or '', base)
+    for anchor in selector.css('a[href]::attr(href), area[href]::attr(href)'):
+        href = anchor.get()
+        if not href:
+            continue
+        link = urljoin(base_url or '', href)
+        try:
+            parsed = urlsplit(link)
+            if parsed.scheme in ('http', 'https') and parsed.hostname and not (parsed.username or parsed.password):
+                yield link
+        except ValueError:
+            continue
 
 
 def extract(request):
     if request['schema_version'] != 1:
         raise ValueError('Unsupported schema version')
     result = dict(schema_version=1, job_id=request['job_id'], status='succeeded',
-                  rows=[], warnings=[], truncated=request['truncated'],
+                  rows=[], warnings=[], links=[], truncated=request['truncated'],
                   runtime_version=version('scrapling'))
+    html = request['html_snapshot']
+    base_url = request.get('base_url')
+    if request.get('cdp'):
+        code, snapshot = cdp_snapshot(request['cdp'])
+        if code:
+            result.update(status='failed', failure_code=code)
+            return result
+        html, result['truncated'], current_url = snapshot
+        base_url = base_url or current_url.split('?', 1)[0].split('#', 1)[0]
+    adaptive = request.get('adaptive', False)
+    # A worker owns one request. Keep adaptive selector storage inside its private scratch directory.
+    selector = Selector(html or "<html></html>", url=base_url, adaptive=adaptive,
+                        storage_args={'storage_file': 'adaptive.db'} if adaptive else None)
     remaining = min(request['max_bytes'], 32768)
-    selector = Selector(request['html_snapshot'], adaptive=False)
     try:
         for expression in request['selectors']:
+            if expression.startswith('xpath='):
+                expression = expression[6:]
+                xpath = True
+            else:
+                xpath = expression.startswith(('/', './', '(')) or bool(re.match(r'(?:string|count|boolean|number|normalize-space)\s*\(', expression))
+            if xpath:
+                tree = lxml_html.fromstring(html or '<html></html>')
+                found = tree.xpath(expression, smart_strings=False)
+                if isinstance(found, list):
+                    matches = (node.get() for node in selector.xpath(expression, adaptive=adaptive, auto_save=adaptive))
+                else:
+                    value = str(found).lower() if isinstance(found, bool) else str(found)
+                    matches = (value,)
+            else:
+                matches = (node.get() for node in selector.css(expression, adaptive=adaptive, auto_save=adaptive))
             row = []
-            for match in selector.css(expression):
+            for item in matches:
                 if len(row) >= 200 or remaining <= 0:
                     result['truncated'] = True
                     break
-                item = match.get()
                 if item is None:
                     continue
                 data = item.encode('utf-8')
@@ -33,8 +118,16 @@ def extract(request):
                 row.append(item)
                 remaining -= len(data)
             result['rows'].append(row)
+        if request.get('extract_links'):
+            for link in dict.fromkeys(page_links(selector, base_url)):
+                size = len(link.encode('utf-8'))
+                if len(result['links']) >= 128 or size > remaining:
+                    result['truncated'] = True
+                    break
+                result['links'].append(link)
+                remaining -= size
     except Exception:
-        result.update(status='invalid_selector', rows=[], warnings=['Invalid CSS selector'])
+        result.update(status='invalid_selector', rows=[], links=[], warnings=['Invalid CSS or XPath selector'])
     return result
 
 

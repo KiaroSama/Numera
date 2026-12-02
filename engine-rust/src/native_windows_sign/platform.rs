@@ -543,7 +543,7 @@ pub(super) fn sign(
     scratch: &Path,
 ) -> io::Result<Value> {
     let stage = fs::canonicalize(stage)?;
-    let mut names = vec!["numera.exe", "engine/numera-engine.exe"];
+    let mut names = vec!["Numera Browser.exe", "engine/numera-engine.exe"];
     if stage.join("engine/numera-browser-runtime.exe").exists() {
         names.push("engine/numera-browser-runtime.exe");
     }

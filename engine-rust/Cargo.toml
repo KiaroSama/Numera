@@ -1,6 +1,6 @@
 [package]
 name = "numera-core"
-version = "0.38.1"
+version = "0.39.0"
 edition = "2024"
 rust-version = "1.100.1"
 description = "Parity-gated Numera Browser application core"
@@ -114,6 +114,16 @@ required-features = ["test-support", "native-product"]
 name = "source_performance"
 path = "tests/source_performance.rs"
 required-features = ["test-support", "native-product"]
+
+[[test]]
+name = "fleet_outcomes"
+path = "tests/fleet_outcomes.rs"
+required-features = ["test-support", "native-product", "native-browser"]
+
+[[test]]
+name = "scrapling_runtime_inventory"
+path = "tests/scrapling_runtime_inventory.rs"
+required-features = ["test-support"]
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["json", "http1", "tokio"] }

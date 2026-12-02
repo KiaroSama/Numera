@@ -23,7 +23,7 @@
 
 </div>
 
-Numera Browser is a local browser profile manager. Version 0.38.1 has a Rust engine, CLI,
+Numera Browser is a local browser profile manager. Version 0.39.0 has a Rust engine, CLI,
 Axum HTTP API, MCP server and Rust/WASM dashboard in a Tauri desktop window. It runs
 compatible Chromium or Firefox builds through the selected browser driver.
 
@@ -37,7 +37,7 @@ compatible Chromium or Firefox builds through the selected browser driver.
 | Credential storage | The optional encrypted vault protects stored secrets such as proxy passwords. Cookie exports and profile backups still need private storage. |
 | Browser drivers | Playwright, Patchright, Camoufox and Cloak have separate registrations in the Rust `DriverRegistry`. |
 | Desktop and updates | The native Windows titlebar follows the dashboard's light or dark theme. Signed portable app updates can include matched browser updates. |
-| Extraction and workflows | The optional Scrapling worker extracts from authorized open pages. Save extraction workflows, cancel active runs and review their outcomes in the dashboard. |
+| Extraction and workflows | Scrapling 0.5.2 extracts from selected authorized pages. The dashboard can preview and export retained workflow results as JSON or CSV. |
 
 ## Install
 
@@ -61,17 +61,17 @@ On Windows, the signed MSI is the primary installer. For example, in PowerShell 
 run this after verifying the matching download:
 
 ```powershell
-$msi = Get-Item -LiteralPath '.\numera-browser-0.38.1-windows-x64.msi'
+$msi = Get-Item -LiteralPath '.\numera-browser-0.39.0-windows-x64.msi'
 msiexec.exe /i $msi.FullName
 ```
 
 On Linux, use the package manager for the DEB, or make the AppImage executable:
 
 ```bash
-sudo apt install ./numera-browser-0.38.1-linux-x64.deb
+sudo apt install ./numera-browser-0.39.0-linux-x64.deb
 # Or, for AppImage:
-chmod +x ./numera-browser-0.38.1-linux-x64.AppImage
-./numera-browser-0.38.1-linux-x64.AppImage
+chmod +x ./numera-browser-0.39.0-linux-x64.AppImage
+./numera-browser-0.39.0-linux-x64.AppImage
 ```
 
 For a portable ZIP, extract the whole `Numera Browser` directory and leave the
@@ -83,10 +83,10 @@ platform prerequisites and Docker.
 
 ### Desktop GUI
 
-Start Numera Browser from the installed app menu, or run `numera.exe` on Windows
+Start Numera Browser from the installed app menu, or run `Numera Browser.exe` on Windows
 or `./numera` on Linux from the portable folder. The app starts its own loopback
 manager. Check that the footer says **Engine online**, then create and launch a
-profile. See [browser backends](#browser-backends) if the selected browser is missing.
+profile. See [browser backends](#browser-backends) if the selected browser is missing. Open **Help** for project links, keyboard shortcuts and the **Donate** section. Windows portable users on 0.38.1 must [upgrade manually](docs/updates.md#end-user-flow) for the renamed executable.
 
 ### Headless server
 

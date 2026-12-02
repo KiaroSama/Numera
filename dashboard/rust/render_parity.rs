@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "render_parity_controls.rs"]
+mod controls;
+
 fn action(key: &str, id: &str, label: &str, disabled: bool) -> String {
     button(key, id, label, "ps-btn ghost", disabled)
 }
@@ -42,6 +45,7 @@ pub(super) fn integrations(a: &App) -> String {
                     &mut out,
                     status,
                     &[
+                        ("health", "Runtime health"),
                         ("installed_version", "Installed"),
                         ("active_version", "Active"),
                         ("latest_upstream_version", "Latest upstream"),
@@ -53,8 +57,19 @@ pub(super) fn integrations(a: &App) -> String {
                 if !status["progress"].is_null() {
                     metadata(&mut out, status, &[("progress", "Update progress")]);
                 }
+                let capabilities = &status["capabilities"];
+                metadata(
+                    &mut out,
+                    capabilities,
+                    &[
+                        ("cdp_attach_engines", "CDP attach engines"),
+                        ("cdp_attach_runtime_ready", "CDP attach runtime ready"),
+                    ],
+                );
                 let enabled = status["enabled"] != false;
+                let broken = status["health"] == "broken";
                 let active = enabled
+                    && !broken
                     && status["available"] != false
                     && !s(status, "active_version").is_empty();
                 let latest = s(status, "latest_upstream_version");
@@ -70,8 +85,12 @@ pub(super) fn integrations(a: &App) -> String {
                 out.push_str(&action(
                     "scrapling-apply",
                     "",
-                    "Update now",
-                    a.busy || !updates_allowed,
+                    if broken {
+                        "Repair runtime"
+                    } else {
+                        "Update now"
+                    },
+                    a.busy || !(updates_allowed || enabled && broken),
                 ));
                 if let Some(on) = status["auto_update"].as_bool() {
                     out.push_str(&action(
@@ -85,24 +104,18 @@ pub(super) fn integrations(a: &App) -> String {
                         a.busy,
                     ));
                 }
-                out.push_str("</div><h4>Extract from an open page</h4><p>Choose a running profile and enter the exact origin of the page you are authorized to inspect.</p>");
-                let available = a
-                    .profiles
-                    .iter()
-                    .any(|profile| profile["status"] == "running");
-                out.push_str(&profile_picker(a, "extract_profile", true));
-                out.push_str(&fields(a, "extract_origin", "extract_selector"));
+                out.push_str("</div><h4>Extract from a page</h4><p>Enter the exact origin you are authorized to inspect. Use a running profile for owned page HTML or CDP attach.</p>");
+                let (controls, blocked) =
+                    controls::extract_controls(a, capabilities["cdp_attach_runtime_ready"] == true);
+                out.push_str(&controls);
                 out.push_str(&action(
                     "scrapling-extract",
                     "",
                     "Extract page",
-                    a.busy || !active || !available,
+                    a.busy || !active || blocked,
                 ));
                 if !active {
                     out.push_str("<p>Extraction requires an active Scrapling runtime.</p>");
-                }
-                if !available {
-                    out.push_str("<p>Open a profile before extracting.</p>");
                 }
                 match &a.scrapling_preview {
                     Ok(result) if !result.is_null() => {
@@ -112,11 +125,15 @@ pub(super) fn integrations(a: &App) -> String {
                             result,
                             &[
                                 ("status", "Status"),
+                                ("page_ref", "Page"),
                                 ("runtime_version", "Runtime"),
+                                ("runtime_generation", "Runtime generation"),
+                                ("links", "Links"),
                                 ("truncated", "Truncated"),
                                 ("warnings", "Warnings"),
                             ],
                         );
+                        controls::failure(&mut out, result);
                         let _ = write!(
                             out,
                             r#"<pre class="ps-code">{}</pre>"#,
@@ -255,6 +272,7 @@ fn profile_results(out: &mut String, run: &Value) {
             escape(s(profile, "profile_id")),
             outcome(profile)
         );
+        controls::failure(out, profile);
         if let Some(steps) = profile["steps"].as_array() {
             out.push_str("<ul>");
             for step in steps.iter().take(16) {
@@ -268,7 +286,7 @@ fn profile_results(out: &mut String, run: &Value) {
                 };
                 let _ = write!(
                     out,
-                    "<li>Step {}: {} — {status}; {} matches{}.</li>",
+                    "<li>Step {}: {} ({status}); {} matches{}.",
                     number(step, "step"),
                     outcome(step),
                     number(step, "matches"),
@@ -278,6 +296,8 @@ fn profile_results(out: &mut String, run: &Value) {
                         ""
                     }
                 );
+                controls::failure(out, step);
+                out.push_str("</li>");
             }
             if steps.len() > 16 {
                 out.push_str("<li>Only the first 16 step results are shown.</li>");
@@ -292,19 +312,13 @@ fn profile_results(out: &mut String, run: &Value) {
     out.push_str("</ul></details>");
 }
 
-fn artifacts(out: &mut String, a: &App, run: &Value) {
+fn foreground_artifacts(out: &mut String, run: &Value) {
     match workflow_artifact_json(run) {
         Ok(Some(encoded)) => {
             let _ = write!(
                 out,
-                r#"<details class="ps-workflow-artifacts"><summary>Extracted results</summary><pre class="ps-code">{}</pre>{}</details>"#,
-                escape(&encoded),
-                action(
-                    "workflow-export",
-                    s(run, "run_id"),
-                    "Export results as JSON",
-                    a.busy
-                )
+                r#"<details class="ps-workflow-artifacts"><summary>Extracted results</summary><pre class="ps-code">{}</pre></details>"#,
+                escape(&encoded)
             );
         }
         Err(message) => error(out, message),
@@ -340,10 +354,32 @@ pub(super) fn workflows(a: &App) -> String {
                 let background = def["mode"] != "extract" || def["retain_results"] == true;
                 let _ = write!(
                     out,
-                    "<li>{} {}</li>",
-                    escape(if label.is_empty() { id } else { label }),
-                    action("workflow-run", id, "Run", a.busy || !background)
+                    "<li>{}",
+                    escape(if label.is_empty() { id } else { label })
                 );
+                if background && def["mode"] == "extract" {
+                    for profile in strings(&def["profile_ids"]) {
+                        let key = workflow_page_key(id, &profile);
+                        if key.is_empty() {
+                            continue;
+                        }
+                        let name = a
+                            .profiles
+                            .iter()
+                            .find(|p| p["id"] == profile)
+                            .map(|p| s(p, "name"))
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or(&profile);
+                        out.push_str(&controls::page_picker(
+                            a,
+                            &profile,
+                            &key,
+                            &format!("Page for {name}"),
+                        ));
+                    }
+                }
+                out.push_str(&action("workflow-run", id, "Run", a.busy || !background));
+                out.push_str("</li>");
                 if !background {
                     out.push_str("<li>This workflow does not retain results. Run it in the foreground through the CLI, or save a revision with result retention to run it here.</li>");
                 }
@@ -366,7 +402,7 @@ pub(super) fn workflows(a: &App) -> String {
     let retain = a.parity_form["workflow_retain_results"] == true;
     let _ = write!(
         out,
-        r#"<label class="ps-hcheck"><input type="checkbox" data-action="workflow-retain" {} {}> Retain extracted results in run history</label><p>Background runs keep the selected extracted results so you can review and export them later. Raw page HTML is never retained. Enable retention before saving this workflow.</p>"#,
+        r#"<label class="ps-hcheck"><input type="checkbox" data-action="workflow-retain" {} {}> Retain extracted results</label><p>Background runs store selected results separately from run history for a limited time. You can preview or export them before they expire. Raw page HTML is never retained. Enable retention before saving this workflow.</p>"#,
         if retain { "checked" } else { "" },
         if a.busy { "disabled" } else { "" }
     );
@@ -392,7 +428,8 @@ pub(super) fn workflows(a: &App) -> String {
             outcome(&a.workflow_result)
         );
         profile_results(&mut out, &a.workflow_result);
-        artifacts(&mut out, a, &a.workflow_result);
+        controls::failure(&mut out, &a.workflow_result);
+        foreground_artifacts(&mut out, &a.workflow_result);
     }
     match &a.workflow_runs {
         Ok(runs) if runs.is_null() => out.push_str(r#"<p role="status">Loading run history…</p>"#),
@@ -417,8 +454,9 @@ pub(super) fn workflows(a: &App) -> String {
                 if run["cancelled"] == true && run["outcome"].is_null() {
                     out.push_str("<span role=\"status\">Cancellation requested; waiting for settlement.</span>");
                 }
+                controls::failure(&mut out, &run);
                 profile_results(&mut out, &run);
-                artifacts(&mut out, a, &run);
+                controls::retained(&mut out, a, &run);
                 out.push_str("</li>");
             }
             out.push_str("</ul>");

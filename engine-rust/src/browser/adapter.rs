@@ -24,6 +24,11 @@ struct PendingWrite {
     bytes: Vec<u8>,
     answer: mpsc::SyncSender<io::Result<()>>,
 }
+#[path = "adapter_pages.rs"]
+mod pages;
+#[path = "adapter_rpc.rs"]
+mod rpc;
+
 pub struct Adapter {
     session: Session,
     output: Option<Receiver<io::Result<Value>>>,
@@ -31,6 +36,8 @@ pub struct Adapter {
     reader: Option<JoinHandle<()>>,
     writer: Option<JoinHandle<()>>,
     sequence: u64,
+    pages: super::owned_pages::Scope,
+    backend: String,
     metadata: Value,
     relay: Option<crate::network::relay::Relay>,
     log: Option<RuntimeLog>,
@@ -327,6 +334,7 @@ impl Adapter {
         command: &mut Command,
         budget: Duration,
     ) -> io::Result<Self> {
+        let pages = super::owned_pages::Scope::new(session.profile_id())?;
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -414,6 +422,8 @@ impl Adapter {
         });
         let mut adapter = Self {
             session,
+            pages,
+            backend: String::new(),
             output: Some(output),
             input: Some(input),
             reader: Some(reader),
@@ -623,6 +633,7 @@ impl Adapter {
         }
         let fields = Map::from_iter([
             ("backend".into(), backend.into()),
+            ("page_scope".into(), self.pages.wire()),
             ("options".into(), Value::Object(options)),
             ("init_scripts".into(), json!(scripts)),
             ("cdp_policy".into(), cdp_policy.unwrap_or(Value::Null)),
@@ -634,146 +645,8 @@ impl Adapter {
                 "Browser adapter did not confirm the requested context",
             ));
         }
+        self.backend = backend.into();
         Ok(())
-    }
-    pub(crate) fn html_snapshot(
-        &mut self,
-        origin: &str,
-        max_bytes: usize,
-        budget: Duration,
-    ) -> io::Result<Value> {
-        let result = self.call(
-            "html-snapshot",
-            Map::from_iter([
-                ("origin".into(), origin.into()),
-                ("max_bytes".into(), max_bytes.into()),
-            ]),
-            budget,
-        )?;
-        if let Some(error) = result["error"].as_str() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                error.to_owned(),
-            ));
-        }
-        if result["html"]
-            .as_str()
-            .is_none_or(|html| html.len() > max_bytes)
-            || !result["truncated"].is_boolean()
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Browser adapter returned an invalid HTML snapshot",
-            ));
-        }
-        Ok(result)
-    }
-
-    pub fn call(
-        &mut self,
-        operation: &str,
-        fields: Map<String, Value>,
-        budget: Duration,
-    ) -> io::Result<Value> {
-        let phase = match operation {
-            "hello" => Some(NativePhase::BrowserHello),
-            "open" => Some(NativePhase::BrowserOpen),
-            "cookies-read" => Some(NativePhase::BrowserCookiesRead),
-            "close" => Some(NativePhase::BrowserClose),
-            _ => None,
-        };
-        let started = std::time::Instant::now();
-        let result = self.call_inner(operation, fields, budget);
-        if let (Some(log), Some(phase)) = (&self.log, phase) {
-            log.timing(phase, started.elapsed());
-        }
-        result
-    }
-    fn call_inner(
-        &mut self,
-        operation: &str,
-        fields: Map<String, Value>,
-        budget: Duration,
-    ) -> io::Result<Value> {
-        self.sequence = self
-            .sequence
-            .checked_add(1)
-            .ok_or_else(|| io::Error::other("Browser adapter request sequence exhausted"))?;
-        let bytes = request_bytes(operation, fields, self.sequence)?;
-        let deadline = std::time::Instant::now()
-            .checked_add(budget)
-            .ok_or_else(|| io::Error::other("Browser adapter request budget is invalid"))?;
-        let (done, written) = mpsc::sync_channel(1);
-        let input = self
-            .input
-            .as_ref()
-            .ok_or_else(|| io::Error::other("Browser adapter input is closed"))?;
-        if self.session.child_mut()?.try_wait()?.is_some() {
-            self.leader_exited.store(true, Ordering::Release);
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "Browser adapter exited before accepting the request",
-            ));
-        }
-        input
-            .try_send(PendingWrite {
-                bytes,
-                answer: done,
-            })
-            .map_err(|_| io::Error::other("Browser adapter writer is unavailable"))?;
-        // A cooperative close may publish its last reply immediately before
-        // exiting. Keep its original frame-drain deadline; known death before
-        // the close request above still fails promptly without spending it.
-        let wait_policy = (
-            operation != "close",
-            matches!(operation, "hello" | "open" | "navigate"),
-        );
-        receive_before(
-            &written,
-            &mut self.session,
-            deadline,
-            wait_policy,
-            &self.leader_exited,
-            RpcWait::Write,
-        )?;
-        let value = receive_before(
-            self.output
-                .as_ref()
-                .ok_or_else(|| io::Error::other("Browser adapter output is closed"))?,
-            &mut self.session,
-            deadline,
-            wait_policy,
-            &self.leader_exited,
-            RpcWait::Reply,
-        )?;
-        if value["protocol"].as_u64() != Some(PROTOCOL)
-            || value["id"].as_u64() != Some(self.sequence)
-            || !value["ok"].is_boolean()
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Browser adapter response envelope is invalid",
-            ));
-        }
-        if value["ok"] != true {
-            if value["error"]["kind"] == "sdk-cleanup" {
-                return Err(io::Error::other(
-                    "Browser SDK operation failed; SDK cleanup failed; inspect the sanitized adapter log",
-                ));
-            }
-            if value["error"]["kind"] == "identity-migration" {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Stored Camoufox identity is incompatible with the selected runtime; inspect it with profiles identity show, then explicitly regenerate it with profiles identity regenerate before launching",
-                ));
-            }
-            return Err(io::Error::other(
-                "Browser SDK operation failed; inspect the sanitized adapter log",
-            ));
-        }
-        value.get("result").cloned().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "Browser adapter result missing")
-        })
     }
     pub fn finish(&mut self, budget: Duration) -> io::Result<()> {
         self.finish_with_status(budget).map(|_| ())

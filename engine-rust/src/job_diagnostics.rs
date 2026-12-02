@@ -189,6 +189,8 @@ impl Redactor {
                     == Some("netscape")
                     && fields.contains_key("profile_id")
                     && fields.contains_key("count");
+                let result_export =
+                    fields.contains_key("workflow_revision") && fields.contains_key("run_id");
                 let mut safe = Map::new();
                 for (key, mut value) in std::mem::take(fields) {
                     let normalized = key.to_ascii_lowercase().replace(['-', '_'], "");
@@ -218,7 +220,8 @@ impl Redactor {
                             | "proxyusername"
                             | "rows"
                             | "artifacts"
-                    ) || (cookie_export && normalized == "content")
+                            | "links"
+                    ) || ((cookie_export || result_export) && normalized == "content")
                     {
                         value = REDACTED.into();
                     } else if normalized == "argv"

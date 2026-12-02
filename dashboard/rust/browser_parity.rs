@@ -5,6 +5,9 @@ const SCRAPLING: &str = "/api/integrations/scrapling";
 const WORKFLOWS: &str = "/api/workflows";
 const RUNS: &str = "/api/workflows/runs";
 
+#[path = "browser_parity_results.rs"]
+mod results;
+
 fn extraction_id() -> Result<String, ApiError> {
     let crypto = Reflect::get(window().as_ref(), &JsValue::from_str("crypto")).map_err(network)?;
     let bytes = js_sys::Uint8Array::new_with_length(16);
@@ -31,7 +34,15 @@ async fn array(path: &str, key: &str) -> Result<Value, String> {
 pub(super) async fn load_runs() {
     let runs = array(RUNS, "runs").await;
     if alive() {
-        change(|a| a.workflow_runs = runs);
+        change(|a| {
+            if let Ok(rows) = &runs {
+                a.workflow_results.retain(|id, _| {
+                    rows.as_array()
+                        .is_some_and(|runs| runs.iter().any(|run| run["run_id"] == id.as_str()))
+                });
+            }
+            a.workflow_runs = runs;
+        });
     }
 }
 
@@ -179,6 +190,11 @@ fn target<'a>(
             "Choose a saved profile."
         }));
     }
+    let (origin, selector) = query(f, prefix)?;
+    Ok((id, origin, selector))
+}
+
+fn query<'a>(f: &'a Value, prefix: &str) -> Result<(String, &'a str), ApiError> {
     let origin = s(f, &format!("{prefix}_origin")).trim();
     let url = url::Url::parse(origin)
         .map_err(|_| fail("Enter a page origin with http:// or https://."))?;
@@ -199,7 +215,103 @@ fn target<'a>(
     if selector.is_empty() || selector.len() > 512 {
         return Err(fail("Enter a CSS selector of 1 to 512 bytes."));
     }
-    Ok((id, url.origin().ascii_serialization(), selector))
+    Ok((url.origin().ascii_serialization(), selector))
+}
+
+fn extraction_body(a: &App, job_id: &str) -> Result<Value, ApiError> {
+    let f = &a.parity_form;
+    let mode = match s(f, "extract_mode") {
+        "" | "owned_html" => "owned_html",
+        "isolated_http" => "isolated_http",
+        "cdp_attach" => "cdp_attach",
+        _ => return Err(fail("Choose a supported extraction mode.")),
+    };
+    let (origin, selector) = query(f, "extract")?;
+    let mut body = json!({"schema_version":1,"job_id":job_id,"origin":origin,"selectors":[selector],"mode":mode,
+        "extract_links":f["extract_links"] == true,"adaptive":f["extract_adaptive"] == true});
+    if mode == "isolated_http" {
+        let raw = s(f, "extract_url").trim();
+        let url = url::Url::parse(raw)
+            .map_err(|_| fail("Enter the authorized HTTP or HTTPS page URL."))?;
+        if raw.len() > 2048
+            || url.origin().ascii_serialization() != origin
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(fail(
+                "Enter a URL at the authorized origin, without credentials or a fragment.",
+            ));
+        }
+        body["url"] = json!(url.as_str());
+    } else {
+        let (profile, _, _) = target(a, "extract", true)?;
+        body["profile_id"] = json!(profile);
+        let page = s(f, "extract_page");
+        if !page.is_empty() {
+            let selected = a
+                .owned_page(profile, page)
+                .ok_or_else(|| fail("Refresh pages and select an available page."))?;
+            if selected["origin"] != origin {
+                return Err(fail(
+                    "The selected page does not match the authorized origin.",
+                ));
+            }
+            body["page_ref"] = json!(page);
+        }
+        if mode == "cdp_attach" {
+            if !a.chromium_profile(profile) {
+                return Err(fail("cdp_attach is Chromium-only."));
+            }
+            if !a
+                .scrapling
+                .as_ref()
+                .is_ok_and(|status| status["capabilities"]["cdp_attach_runtime_ready"] == true)
+            {
+                return Err(fail(
+                    "The active Scrapling runtime does not support cdp_attach.",
+                ));
+            }
+            body["new_context"] = json!(f["extract_new_context"] == true);
+        }
+    }
+    Ok(body)
+}
+
+async fn load_pages(profile: &str) -> Result<(), ApiError> {
+    let path =
+        profile_path(profile, "/pages").ok_or_else(|| fail("Choose a valid running profile."))?;
+    let pages = request("GET", &path, None)
+        .await
+        .and_then(|response| {
+            let generation = response["session_generation"]
+                .as_u64()
+                .ok_or_else(|| fail("The engine did not return a page session generation."))?;
+            let pages = response["pages"]
+                .as_array()
+                .ok_or_else(|| fail("The engine did not return owned pages."))?;
+            if response["profile_id"] != profile
+                || pages.len() > 512
+                || pages.iter().any(|page| {
+                    page["profile_id"] != profile
+                        || page["session_generation"] != generation
+                        || s(page, "page_ref").is_empty()
+                        || !page["origin"].is_string()
+                })
+            {
+                return Err(fail(
+                    "The engine returned pages for a different profile or session.",
+                ));
+            }
+            Ok(pages.clone())
+        })
+        .map_err(|error| error.message);
+    if alive() {
+        change(|a| {
+            a.owned_pages.insert(profile.into(), pages);
+        });
+    }
+    Ok(())
 }
 
 fn workflow_path(base: &str, id: &str, action: &str) -> Result<String, ApiError> {
@@ -221,14 +333,37 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
     }
     match action {
         "provider-refresh" => load_core().await,
+        "parity-pages" => load_pages(id).await?,
+        "scrapling-toggle" => {
+            if matches!(
+                id,
+                "extract_links" | "extract_adaptive" | "extract_new_context"
+            ) {
+                change(|a| a.parity_form[id] = json!(a.parity_form[id] != true));
+            }
+        }
         "scrapling-refresh" => load_scrapling().await,
-        "scrapling-apply" => confirm(
-            "scrapling-apply",
-            vec![],
-            "Update Scrapling",
-            "The engine will download and verify the runtime before activating it.",
-            "Update now",
-        ),
+        "scrapling-apply" => {
+            let repair = a
+                .scrapling
+                .as_ref()
+                .is_ok_and(|status| status["health"] == "broken");
+            confirm(
+                "scrapling-apply",
+                vec![],
+                if repair {
+                    "Repair Scrapling"
+                } else {
+                    "Update Scrapling"
+                },
+                "The engine will download and verify the runtime before activating it.",
+                if repair {
+                    "Repair runtime"
+                } else {
+                    "Update now"
+                },
+            );
+        }
         "scrapling-check" | "scrapling-auto" => {
             let (method, path, body) = match action {
                 "scrapling-check" => ("POST", "check", None),
@@ -249,8 +384,8 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
             result?;
         }
         "scrapling-extract" => {
-            let (profile, origin, selector) = target(a, "extract", true)?;
             let job_id = extraction_id()?;
+            let body = extraction_body(a, &job_id)?;
             change(|a| {
                 a.scrapling_preview = Ok(Value::Null);
                 a.scrapling_extraction = Some(ScraplingExtraction {
@@ -260,10 +395,6 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
                 });
             });
             draw();
-            let body = json!({
-                "schema_version":1,"job_id":job_id,"profile_id":profile,
-                "origin":origin,"selector":selector,"mode":"page_snapshot"
-            });
             let result = request("POST", &format!("{SCRAPLING}/extract"), Some(body))
                 .await
                 .and_then(|v| {
@@ -286,7 +417,13 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
                         ))
                     }
                 })
-                .map_err(|e| e.message);
+                .map_err(|e| {
+                    if e.kind.is_empty() {
+                        e.message
+                    } else {
+                        format!("{}: {}", e.kind, e.message)
+                    }
+                });
             if alive() {
                 change(|a| {
                     if a.scrapling_extraction
@@ -378,7 +515,24 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
                 ));
             }
             let mut body = json!({"background":definition["mode"] == "extract"});
-            if definition["mode"] != "extract" {
+            if definition["mode"] == "extract" {
+                let mut bindings = serde_json::Map::new();
+                for profile in strings(&definition["profile_ids"]) {
+                    let key = workflow_page_key(id, &profile);
+                    if key.is_empty() {
+                        continue;
+                    }
+                    let page = s(&a.parity_form, &key);
+                    if !page.is_empty() {
+                        a.owned_page(&profile, page)
+                            .ok_or_else(|| fail("Refresh pages and select an available page."))?;
+                        bindings.insert(profile, json!(page));
+                    }
+                }
+                if !bindings.is_empty() {
+                    body["page_bindings"] = Value::Object(bindings);
+                }
+            } else {
                 let target = s(&a.parity_form, "workflow_profile");
                 if target.is_empty() {
                     return Err(fail("Choose a profile to run this QA workflow."));
@@ -398,24 +552,9 @@ pub(super) async fn dispatch(action: &str, id: &str, a: &App) -> Result<bool, Ap
             load_runs().await;
             result?;
         }
-        "workflow-export" => {
-            let run = a
-                .workflow_runs
-                .as_ref()
-                .ok()
-                .and_then(Value::as_array)
-                .and_then(|runs| runs.iter().find(|run| run["run_id"] == id))
-                .or_else(|| (a.workflow_result["run_id"] == id).then_some(&a.workflow_result))
-                .ok_or_else(|| fail("Refresh workflow history before exporting a result."))?;
-            let encoded = workflow_artifact_json(run)
-                .map_err(fail)?
-                .ok_or_else(|| fail("This run has no retained extraction results."))?;
-            download(
-                &format!("workflow-{}-results.json", filename(id)),
-                &encoded,
-                "application/json",
-            )?;
-        }
+        "workflow-results" => results::load(id).await?,
+        "workflow-export-json" => results::export(id, "json").await?,
+        "workflow-export-csv" => results::export(id, "csv").await?,
         "identity-regenerate" => {
             let Some(ed) = a.editor.as_ref().filter(|ed| {
                 s(&ed.base, "id") == id

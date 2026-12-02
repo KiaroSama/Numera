@@ -14,11 +14,19 @@ pub const DEFAULT_PROTOCOL: &str = "2024-11-05";
 fn ok(id: Value, result: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"result":result})
 }
+pub(crate) fn is_fleet_result(payload: &Value) -> bool {
+    payload.get("results").is_some_and(Value::is_array)
+        && payload.get("summary").is_some_and(Value::is_object)
+        && payload.get("exit_code").is_some_and(Value::is_i64)
+}
+
 pub fn tool_result(outcome: Outcome) -> io::Result<Value> {
     let error = outcome.exit != 0
         && (outcome.payload.get("hint").is_some()
-            || (outcome.payload.get("workflow_id").is_some()
-                && outcome.payload.get("outcome").is_some())
+            || (outcome.payload.get("outcome").is_some()
+                && (outcome.payload.get("workflow_id").is_some()
+                    || is_fleet_result(&outcome.payload)))
+            || outcome.payload.get("code").is_some()
             || (outcome.payload.get("job_id").is_some()
                 && outcome.payload.get("schema_version").is_some()
                 && outcome.payload.get("status").is_some()));

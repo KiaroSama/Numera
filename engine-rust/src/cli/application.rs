@@ -318,7 +318,9 @@ impl Application<'_> {
             "stop" => profiles.stop(self.root, reference, time),
             "jobs" => job_commands::run(self.root, self.host, args, time),
             "page" | "workflow" | "fleet" | "profile" | "profiles" | "update" | "capabilities"
-            | "scrapling" => crate::automation_commands::run(self, args, time, cancelled),
+            | "scrapling" | "extract" | "pages" | "support" => {
+                crate::automation_commands::run(self, args, time, cancelled)
+            }
             "engines" if text(args, "engines_command") == Some("status") => {
                 crate::automation_commands::run(self, args, time, cancelled)
             }

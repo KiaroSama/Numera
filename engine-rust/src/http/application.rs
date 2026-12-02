@@ -191,6 +191,10 @@ pub async fn router_with_recovery(
     });
     let routes = diagnostics::routes(auth.clone())
         .merge(super::documentation::routes())
+        .route(
+            "/api/support",
+            axum::routing::get(|| async { axum::Json(crate::support_info::document()) }),
+        )
         .merge(crate::mcp_http::mcp_routes(
             axum::routing::post(mcp_http),
             profiles.clone(),

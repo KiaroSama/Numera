@@ -1,4 +1,4 @@
-//! Optional parser processes never receive browser credentials or own browser sessions.
+//! Isolated parsing and origin-checked snapshots from explicitly selected owned pages.
 use super::{
     scrapling_updates::{self, Runtime},
     worker_protocol::{
@@ -26,11 +26,10 @@ pub(crate) fn extract(
     mut request: ExtractRequest,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<ExtractResult, RepoError> {
-    let origin = request.validate()?.origin().ascii_serialization();
-    let job_id = match request.job_id.take() {
-        Some(id) => id,
-        None => super::id()?,
-    };
+    use super::worker_protocol::{CdpRequest, Failure, safe_base_url};
+    let authorized = request.validate()?;
+    let origin = authorized.origin().ascii_serialization();
+    let job_id = request.job_id.take().map_or_else(super::id, Ok)?;
     let control = super::extraction_control::start(root, &job_id)?;
     let mut cancelled = || cancelled() || control.cancelled();
     let mut result = ExtractResult {
@@ -41,24 +40,59 @@ pub(crate) fn extract(
         warnings: vec![],
         truncated: false,
         runtime_version: None,
+        runtime_generation: None,
+        page_ref: None,
+        session_generation: None,
+        links: vec![],
+        failure_code: None,
     };
     if cancelled() {
         result.status = ExtractStatus::Cancelled;
         return Ok(result);
     }
-    if request.mode == ExtractMode::CdpAttach {
-        result
-            .warnings
-            .push("CDP attachment is disabled; use an owned page HTML snapshot".into());
-        return Ok(result);
+    let cdp = request.mode == ExtractMode::CdpAttach;
+    let end = Instant::now() + Duration::from_millis(request.deadline_ms);
+    let mut page = serde_json::Value::Null;
+    if let Some(id) = request.profile_id.as_deref() {
+        if cdp
+            && browser
+                .repo
+                .materialize(id, crate::native_entry::now()?)?
+                .is_some_and(|profile| profile.engine == "camoufox" || profile.engine == "firefox")
+        {
+            return Ok(failed(result, Failure::CdpUnsupported));
+        }
+        match browser.extraction_page(
+            id,
+            &origin,
+            request.page_ref.as_deref(),
+            request.max_bytes,
+            end.saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(10)),
+            cdp,
+        ) {
+            Ok(snapshot) => page = snapshot,
+            Err(error) => return Ok(failed(result, Failure::from_io(&error))),
+        }
+        result.page_ref = page["page_ref"].as_str().map(str::to_owned);
+        result.session_generation = page["session_generation"].as_u64();
     }
-    let Some(runtime) = scrapling_updates::active(root)? else {
-        result
-            .warnings
-            .push("No compatible Scrapling runtime is active".into());
-        return Ok(result);
+    let runtime = match scrapling_updates::active(root) {
+        Ok(Some(runtime)) => runtime,
+        _ => {
+            return Ok(failed(
+                result,
+                if cdp {
+                    Failure::CdpRuntimeMissing
+                } else {
+                    Failure::RuntimeInvalid
+                },
+            ));
+        }
     };
-    // Cross-process slots bound parser and snapshot work without locking the browser registry.
+    if cdp && !runtime.fetchers_available() {
+        return Ok(failed(result, Failure::CdpRuntimeMissing));
+    }
     let locks = (0..4)
         .map(|slot| DataLock::for_file(&root.join(format!("scrapling/slot-{slot}"))))
         .collect::<io::Result<Vec<_>>>()?;
@@ -66,96 +100,146 @@ pub(crate) fn extract(
         .iter()
         .find_map(|lock| lock.acquire(Duration::ZERO).ok())
     else {
-        return Err(io::Error::new(
-            io::ErrorKind::WouldBlock,
-            "All Scrapling extraction slots are busy",
-        )
-        .into());
+        return Ok(failed(result, Failure::ProfileBusy));
     };
-    let end = Instant::now() + Duration::from_millis(request.deadline_ms);
-    let (html, truncated) = match request.mode {
-        ExtractMode::PageHtml => {
-            let id = request
-                .profile_id
-                .as_deref()
-                .ok_or_else(|| io::Error::other("Profile ID is missing"))?;
-            let snapshot = browser.html_snapshot(
-                id,
-                &origin,
-                request.max_bytes,
-                end.saturating_duration_since(Instant::now())
-                    .min(Duration::from_secs(10)),
-            )?;
-            (
-                snapshot["html"]
-                    .as_str()
-                    .ok_or_else(|| io::Error::other("HTML snapshot missing"))?
-                    .to_owned(),
-                snapshot["truncated"] == true,
-            )
+    let mut base = request
+        .base_url
+        .as_deref()
+        .or_else(|| page["base_url"].as_str())
+        .and_then(|text| safe_base_url(text, &authorized));
+    let (html, truncated) = if request.mode == ExtractMode::HttpIsolated {
+        let url = request
+            .url
+            .as_deref()
+            .and_then(|url| reqwest::Url::parse(url).ok())
+            .filter(|url| {
+                url.origin() == authorized.origin()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none()
+            });
+        let Some(url) = url else {
+            return Ok(failed(result, Failure::OriginDenied));
+        };
+        if base.is_none() {
+            base = safe_base_url(url.as_str(), &authorized);
         }
-        ExtractMode::HttpIsolated => {
-            let url = request
-                .url
-                .as_deref()
-                .ok_or_else(|| io::Error::other("Isolated HTTP URL is missing"))?;
-            let url = reqwest::Url::parse(url).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidInput, "Invalid isolated HTTP URL")
-            })?;
-            if url.origin().ascii_serialization() != origin
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || url.fragment().is_some()
-            {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "Isolated HTTP URL must match the authorized origin and contain no credentials or fragment").into());
-            }
-            let budget = end.saturating_duration_since(Instant::now());
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?;
-            rt.block_on(isolated_html(url, budget, request.max_bytes))?
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        match rt.block_on(isolated_html(
+            url,
+            end.saturating_duration_since(Instant::now()),
+            request.max_bytes,
+        )) {
+            Ok(html) => html,
+            Err(error) => return Ok(failed(result, Failure::from_io(&error))),
         }
-        ExtractMode::CdpAttach => return Ok(result),
+    } else {
+        (
+            page["html"].as_str().unwrap_or("").into(),
+            page["truncated"] == true,
+        )
     };
     result.runtime_version = Some(runtime.version.clone());
+    result.runtime_generation = Some(runtime.generation.clone());
     result.truncated = truncated;
     let input = ParserRequest {
         schema_version: SCHEMA_VERSION,
         job_id: &result.job_id,
         html_snapshot: &html,
+        base_url: base.as_ref().map(reqwest::Url::as_str),
+        extract_links: request.extract_links,
+        adaptive: request.adaptive,
+        cdp: if cdp {
+            Some(CdpRequest {
+                endpoint: page["cdp_endpoint"]
+                    .as_str()
+                    .ok_or_else(|| Failure::CdpUnavailable.io())?,
+                target: page["target_id"]
+                    .as_str()
+                    .ok_or_else(|| Failure::CdpUnavailable.io())?,
+                origin: &origin,
+                new_context: request.new_context.unwrap_or(false),
+                html_limit: request.max_bytes,
+            })
+        } else {
+            None
+        },
         selectors: &request.selectors,
         max_bytes: request.max_bytes.min(MAX_OUTPUT),
         truncated,
     };
-    type Kind = io::ErrorKind;
-    match parse(
-        &runtime,
-        &input,
-        end.saturating_duration_since(Instant::now()),
-        &mut cancelled,
-    ) {
-        Ok(response) => Ok(response),
-        Err(error) if error.kind() == Kind::Interrupted || cancelled() => {
+    let mut parse = || {
+        parse(
+            &runtime,
+            &input,
+            end.saturating_duration_since(Instant::now()),
+            &mut cancelled,
+        )
+    };
+    let parsed = if cdp {
+        let id = request
+            .profile_id
+            .as_deref()
+            .ok_or_else(|| Failure::SessionMissing.io())?;
+        let reference = page["page_ref"]
+            .as_str()
+            .ok_or_else(|| Failure::PageStale.io())?;
+        browser
+            .sessions
+            .with_owned_page_details(id, |adapter, _| {
+                adapter.verify_page_scope(reference)?;
+                parse()
+            })
+            .and_then(|result| result.ok_or_else(|| Failure::SessionMissing.io()))
+    } else {
+        parse()
+    };
+    match parsed {
+        Ok(mut response) => {
+            response.page_ref = result.page_ref;
+            response.session_generation = result.session_generation;
+            response.runtime_generation = result.runtime_generation;
+            Ok(response)
+        }
+        Err(error) if error.kind() == io::ErrorKind::Interrupted || cancelled() => {
             result.status = ExtractStatus::Cancelled;
             Ok(result)
         }
-        Err(error) if error.kind() == Kind::TimedOut => {
-            result.status = ExtractStatus::OutcomeUnknown;
-            result
-                .warnings
-                .push("The extraction deadline expired".into());
-            Ok(result)
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            Ok(failed(result, Failure::Timeout))
+        }
+        Err(error)
+            if cdp
+                && matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidInput | io::ErrorKind::WouldBlock
+                ) =>
+        {
+            Ok(failed(result, Failure::from_io(&error)))
         }
         Err(_) => {
-            scrapling_updates::rollback(root, &runtime)?;
+            if !cdp {
+                scrapling_updates::rollback(root, &runtime)?;
+            }
+            let mut result = failed(result, Failure::RuntimeInvalid);
             result.status = ExtractStatus::OutcomeUnknown;
-            result.warnings.push(
-                "The Scrapling process returned no trustworthy result; its runtime was disabled"
-                    .into(),
-            );
             Ok(result)
         }
     }
+}
+
+fn failed(mut result: ExtractResult, failure: super::worker_protocol::Failure) -> ExtractResult {
+    use super::worker_protocol::Failure;
+    result.status = if failure == Failure::Timeout {
+        ExtractStatus::OutcomeUnknown
+    } else {
+        ExtractStatus::Failed
+    };
+    result.failure_code = Some(failure);
+    result.warnings.push(failure.to_string());
+    result
 }
 
 pub(super) fn parse(
@@ -179,8 +263,18 @@ pub(super) fn parse(
     let mut scratch = Staging::new(&std::env::temp_dir(), "numera-scrapling-")?;
     let request = scratch.path()?.join("request.json");
     fs::write(&request, serde_json::to_vec(input)?)?;
+    let mut command = python(&runtime.python);
+    if input.cdp.is_some()
+        && let Some(path) = std::env::var_os("SCRAPLING_EXECUTABLE_PATH")
+    {
+        let path = Path::new(&path);
+        if !path.is_absolute() || !path.is_file() {
+            return Err(super::worker_protocol::Failure::CdpUnavailable.io());
+        }
+        command.env("SCRAPLING_EXECUTABLE_PATH", path);
+    }
     let output = capture::run_controlled(
-        python(&runtime.python)
+        command
             .arg("-c")
             .arg(SCRIPT)
             .arg(&request)
@@ -207,6 +301,7 @@ pub(super) fn parse(
         .rows
         .iter()
         .flatten()
+        .chain(response.links.iter())
         .map(String::len)
         .sum::<usize>();
     if response.schema_version != SCHEMA_VERSION
@@ -214,8 +309,12 @@ pub(super) fn parse(
         || response.runtime_version.as_deref() != Some(runtime.version.as_str())
         || !matches!(
             response.status,
-            ExtractStatus::Succeeded | ExtractStatus::InvalidSelector
+            ExtractStatus::Succeeded | ExtractStatus::InvalidSelector | ExtractStatus::Failed
         )
+        || (response.status == ExtractStatus::Failed
+            && (input.cdp.is_none() || response.failure_code.is_none()))
+        || response.links.len() > 128
+        || (!input.extract_links && !response.links.is_empty())
         || (response.status == ExtractStatus::Succeeded
             && response.rows.len() != input.selectors.len())
         || response.rows.iter().any(|row| row.len() > 200)

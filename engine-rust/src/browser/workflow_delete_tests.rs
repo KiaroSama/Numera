@@ -1,5 +1,5 @@
 use super::*;
-use crate::storage::archive_paths::Staging;
+use crate::{ownership::registry::Registry, storage::archive_paths::Staging};
 
 fn extraction(id: &str) -> Value {
     json!({
@@ -26,7 +26,7 @@ fn shared_delete_removes_extraction_definition_and_preserves_run_history() -> io
     store.save_definition(qa("qa-fixture"))?;
     let product = product::ProductStore(root);
     let definition = product.load("extract-fixture")?;
-    let run = product.begin(&definition, 1.0)?;
+    let run = product.begin(&definition, crate::native_entry::now()?)?;
     let history = root
         .join("product-workflow-runs")
         .join(format!("{}.json", run.run_id));
@@ -37,7 +37,37 @@ fn shared_delete_removes_extraction_definition_and_preserves_run_history() -> io
     assert!(!root.join("product-workflows/extract-fixture.json").exists());
     assert_eq!(store.list_all()?.len(), 1);
     assert_eq!(store.list_all()?[0]["id"], "qa-fixture");
-    assert_eq!(fs::read(history)?, original_history);
+    assert_eq!(fs::read(&history)?, original_history);
+    assert_eq!(
+        product
+            .begin(&definition, 2.0)
+            .err()
+            .map(|error| error.kind()),
+        Some(io::ErrorKind::NotFound),
+        "A previously loaded definition cannot start a new run after deletion"
+    );
+    let repo = ProfileRepo::new(root.into(), None);
+    let sessions = Registry::new(root.into(), "fixture-host".into(), None)?;
+    let browser = Automation {
+        repo: &repo,
+        sessions: &sessions,
+        runtime: None,
+    };
+    let completed = product
+        .execute(
+            &browser,
+            &definition,
+            &["fixture".into()],
+            &Default::default(),
+            run,
+            || false,
+        )
+        .map_err(io::Error::other)?;
+    assert_eq!(completed.status, product::RunStatus::Completed);
+    let saved = product.runs()?;
+    assert_eq!(saved[0].workflow_revision, 1);
+    assert_eq!(saved[0].run_id, completed.run_id);
+    assert_eq!(saved[0].status, product::RunStatus::Completed);
     assert_eq!(
         store
             .delete("extract-fixture")
@@ -57,7 +87,12 @@ fn shared_delete_preserves_other_modes_and_refuses_ambiguous_duplicate_ids() -> 
     store.save_definition(qa("qa-fixture"))?;
     let product_path = root.join("product-workflows/extract-fixture.json");
     let product_bytes = fs::read(&product_path)?;
+    assert_eq!(store.admit_qa("qa-fixture")?.id, "qa-fixture");
     store.delete("qa-fixture")?;
+    assert_eq!(
+        store.admit_qa("qa-fixture").err().map(|error| error.kind()),
+        Some(io::ErrorKind::NotFound)
+    );
     assert_eq!(fs::read(&product_path)?, product_bytes);
     assert_eq!(store.list_all()?.len(), 1);
 

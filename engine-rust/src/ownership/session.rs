@@ -76,6 +76,10 @@ impl Session {
         })
     }
 
+    pub(crate) fn profile_id(&self) -> &str {
+        &self.id
+    }
+
     pub(super) fn bind_startup(&mut self, cancel: Arc<AtomicBool>) {
         self.startup_cancel = Some(cancel);
     }

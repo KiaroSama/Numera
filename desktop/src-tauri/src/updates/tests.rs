@@ -33,16 +33,17 @@ fn file(path: &str, bytes: &[u8]) -> manifest::InstalledFile {
     })
 }
 fn build(root: &std::path::Path, generation: u64, bytes: &[u8]) -> manifest::Build {
-    fs::create_dir_all(root).expect("Build root");
-    fs::write(
-        root.join(if cfg!(windows) {
+    let shell = if cfg!(windows) {
+        if generation == 1 {
             "numera.exe"
         } else {
-            "numera"
-        }),
-        bytes,
-    )
-    .expect("Shell fixture");
+            "Numera Browser.exe"
+        }
+    } else {
+        "numera"
+    };
+    fs::create_dir_all(root).expect("Build root");
+    fs::write(root.join(shell), bytes).expect("Shell fixture");
     let build = manifest::Build {
         schema: 1,
         owner: "KiaroSama".into(),
@@ -54,14 +55,7 @@ fn build(root: &std::path::Path, generation: u64, bytes: &[u8]) -> manifest::Bui
         minimum_protocol: 1,
         components: json!({"sdk":{},"browsers":{}}),
         bundled_browsers: None,
-        files: vec![file(
-            if cfg!(windows) {
-                "numera.exe"
-            } else {
-                "numera"
-            },
-            bytes,
-        )],
+        files: vec![file(shell, bytes)],
     };
     let bytes = serde_json::to_vec(&build).expect("Build JSON");
     fs::write(root.join("BUILD.json"), &bytes).expect("Build inventory");
@@ -139,6 +133,31 @@ fn signed_windows_arm64_inventory_accepts_explicit_or_legacy_browser_metadata() 
 }
 
 #[test]
+fn signed_windows_inventory_selects_its_own_shell_for_upgrade_or_rollback() -> io::Result<()> {
+    let key = key();
+    for platform in ["windows-x64", "windows-arm64"] {
+        for name in ["numera.exe", "Numera Browser.exe"] {
+            let mut value = json!({"schema":1,"owner":"KiaroSama","product":manifest::PRODUCT,
+                "version":"0.39.0","source_sha":"a".repeat(40),"generation":2,"platform":platform,
+                "minimum_protocol":1,"components":{},"files":[file(name, b"shell")]});
+            let signed = |value: &serde_json::Value| {
+                let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
+                manifest::signed_build(
+                    &bytes,
+                    &key.sign(&bytes).to_bytes(),
+                    &key.verifying_key().to_bytes(),
+                    platform,
+                )
+            };
+            assert_eq!(signed(&value)?.shell_name()?, name);
+            value["files"] = json!([file("engine/numera-engine.exe", b"engine")]);
+            assert!(signed(&value).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn signed_build_must_match_the_exact_approved_offer_identity_and_inventory() {
     let public = key().verifying_key().to_bytes();
     let original = json!({
@@ -205,7 +224,7 @@ fn signed_build_must_match_the_exact_approved_offer_identity_and_inventory() {
     }
     let mut wrong_platform = original.clone();
     wrong_platform["platform"] = json!("windows-x64");
-    wrong_platform["files"][0]["path"] = json!("numera.exe");
+    wrong_platform["files"][0]["path"] = json!("Numera Browser.exe");
     assert!(check(&wrong_platform, None).is_err());
     let approved = manifest::digest(&serde_json::to_vec(&original).expect("Original inventory"));
     let mut changed_inventory = original.clone();
@@ -228,8 +247,14 @@ fn journaled_activation_and_rollback_preserve_real_format_mutable_data(
     transaction::activate(&mut journal, &old, &next)?;
     assert_eq!(fs::read(root.join("data/profiles/fixture.json"))?, profile);
     assert!(transaction::validate_files(&root, &next).is_ok());
+    if cfg!(windows) {
+        assert!(!root.join(old.shell_name()?).exists());
+    }
     transaction::rollback(&mut journal, &old, &next)?;
     assert!(transaction::validate_files(&root, &old).is_ok());
+    if cfg!(windows) {
+        assert!(!root.join(next.shell_name()?).exists());
+    }
     assert_eq!(fs::read(root.join("data/profiles/fixture.json"))?, profile);
     Ok(())
 }
@@ -237,19 +262,15 @@ fn journaled_activation_and_rollback_preserve_real_format_mutable_data(
 fn rollback_preserves_an_occupied_recovery_destination() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = Scratch::new();
     let root = fixture.0.join("occupied recovery 日本語");
-    let old = build(&root, 1, b"old immutable shell");
+    let old = build(&root, 2, b"old immutable shell");
     fs::create_dir(root.join("data"))?;
     fs::write(root.join("data/preserved.bin"), b"user data\x00\xff")?;
     let mut journal = transaction::create(&root, &"a".repeat(64))?;
-    let next = build(&journal.staged(), 2, b"new immutable shell");
+    let next = build(&journal.staged(), 3, b"new immutable shell");
     transaction::activate(&mut journal, &old, &next)?;
     let failed = journal.directory.join("failed");
     fs::create_dir(&failed)?;
-    let shell = if cfg!(windows) {
-        "numera.exe"
-    } else {
-        "numera"
-    };
+    let shell = next.shell_name()?;
     let obstruction = failed.join(shell);
     fs::write(&obstruction, b"unknown recovery evidence")?;
     let journal_path = journal.directory.join("journal.json");
@@ -261,7 +282,7 @@ fn rollback_preserves_an_occupied_recovery_destination() -> Result<(), Box<dyn s
     assert_eq!(fs::read(&obstruction)?, b"unknown recovery evidence");
     assert_eq!(fs::read(root.join(shell))?, b"new immutable shell");
     assert_eq!(
-        fs::read(journal.backup().join(shell))?,
+        fs::read(journal.backup().join(old.shell_name()?))?,
         b"old immutable shell"
     );
     assert_eq!(

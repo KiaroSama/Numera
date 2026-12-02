@@ -89,6 +89,31 @@ pub struct Build {
     pub bundled_browsers: Option<bool>,
     pub files: Vec<InstalledFile>,
 }
+impl Build {
+    pub fn shell_name(&self) -> io::Result<&str> {
+        let windows = self.platform.starts_with("windows-");
+        let names: &[_] = if windows {
+            &["Numera Browser.exe", "numera.exe"]
+        } else {
+            &["numera"]
+        };
+        names
+            .iter()
+            .copied()
+            .find_map(|name| {
+                self.files.iter().find_map(|file| match file {
+                    InstalledFile::Regular(file)
+                        if file.path == name
+                            || (windows && file.path.eq_ignore_ascii_case(name)) =>
+                    {
+                        Some(file.path.as_str())
+                    }
+                    _ => None,
+                })
+            })
+            .ok_or_else(|| error("Installed shell missing from inventory"))
+    }
+}
 pub fn error(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -288,13 +313,7 @@ pub fn signed_build(
             return Err(error("Inventory includes its own signature"));
         }
     }
-    if !paths.contains(if platform.starts_with("windows-") {
-        "numera.exe"
-    } else {
-        "numera"
-    }) {
-        return Err(error("Installed shell missing from inventory"));
-    }
+    build.shell_name()?;
     Ok(build)
 }
 pub fn safe_path(text: &str) -> io::Result<()> {

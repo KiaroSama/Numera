@@ -5,6 +5,51 @@ use numera_dashboard::{
 use serde_json::json;
 
 #[test]
+fn help_renders_navigation_documentation_and_every_readme_wallet() {
+    let app = App {
+        view: "help".into(),
+        config: json!({"version": "0.39.0"}),
+        ..App::default()
+    };
+    assert!(render::app(&app).contains(r#"data-action="nav" data-id="help""#));
+    assert!(
+        app.commands().iter().any(|(label, action, id)| {
+            label == "Go to Help" && action == "nav" && id == "help"
+        })
+    );
+    let html = render::view(&app);
+    assert!(html.contains("Help &amp; Documentation") && html.contains("v0.39.0"));
+    assert!(html.contains("Thank you for using Numera Browser. If this project saves you time or helps your work, optional donations help support ongoing maintenance and signed releases."));
+    for suffix in ["", "#readme", "/releases", "/issues"] {
+        assert!(html.contains(&format!(
+            r#"href="https://github.com/KiaroSama/Numera-Browser{suffix}""#
+        )));
+    }
+    let donate = include_str!("../../README.md")
+        .split_once("## Donate")
+        .expect("README donation section")
+        .1;
+    let mut wallets = 0;
+    for row in donate.lines().filter(|line| line.contains('`')) {
+        let mut cells = row.split('|').skip(1).map(str::trim);
+        let currency = cells.next().expect("Wallet currency");
+        let network = cells.next().expect("Wallet network");
+        let address = cells.next().expect("Wallet address").trim_matches('`');
+        let expected = format!(
+            r#"data-action="copy-text" data-id="{address}" aria-label="Copy {currency} address on {network}""#
+        );
+        assert!(
+            html.contains(&expected),
+            "Missing Copy button for {currency} on {network}"
+        );
+        assert!(html.contains(&format!("<code>{address}</code>")));
+        wallets += 1;
+    }
+    assert_eq!(wallets, 8);
+    assert_eq!(html.matches(r#"data-action="copy-text""#).count(), wallets);
+}
+
+#[test]
 fn extraction_cancel_remains_usable_while_busy_and_acknowledgment_is_not_settlement() {
     let mut app = App {
         mode: "live".into(),
@@ -202,6 +247,45 @@ fn incompatible_scrapling_release_remains_visible_with_installation_disabled() {
 }
 
 #[test]
+fn scrapling_renders_selected_pages_and_limits_cdp_to_chromium_engines() {
+    let mut app = App {
+        mode: "live".into(),
+        view: "engines".into(),
+        parity_form: json!({"extract_profile":"p","extract_mode":"cdp_attach"}),
+        scrapling: Ok(
+            json!({"enabled":true,"health":"healthy","active_version":"0.5.2","capabilities":{"cdp_attach_runtime_ready":true}}),
+        ),
+        ..App::default()
+    };
+    app.owned_pages.insert(
+        "p".into(),
+        Ok(vec![
+            json!({"page_ref":"pg_a","origin":"https://example.org","title":"<Secret>"}),
+        ]),
+    );
+    for engine in ["playwright", "patchright", "cloak", "camoufox"] {
+        app.profiles =
+            vec![json!({"id":"p","name":"Test profile","engine":engine,"status":"running"})];
+        let html = render::view(&app);
+        assert!(html.contains("Auto (only when one eligible page matches)"));
+        assert!(
+            html.contains("https://example.org · &lt;Secret&gt;") && html.contains("Refresh pages")
+        );
+        let firefox = engine == "camoufox";
+        assert_eq!(
+            html.contains("<option disabled value=\"cdp_attach\""),
+            firefox
+        );
+        assert_eq!(
+            html.contains("Camoufox/Firefox is parser_only; cdp_attach is Chromium-only"),
+            firefox
+        );
+    }
+    app.scrapling.as_mut().expect("Fixture runtime status")["health"] = json!("broken");
+    assert!(render::view(&app).contains("Repair runtime"));
+}
+
+#[test]
 fn workflow_partial_history_exposes_bounded_escaped_profile_and_step_results() {
     let app = App {
         mode: "live".into(),
@@ -241,27 +325,47 @@ fn workflow_retained_results_are_escaped_and_export_is_withheld_when_oversized()
         workflow_runs: Ok(json!([{
             "run_id":"run-fixture","workflow_id":"extract-fixture",
             "status":"completed","outcome":"succeeded","retain_results":true,
-            "artifacts":[{
-                "profile_id":"alpha","step":1,"origin":"https://example.org",
-                "selector":"main","result":{
-                    "schema_version":1,"job_id":"job-fixture","status":"succeeded",
-                    "rows":[["<script>selected text</script>"]],"warnings":[],
-                    "truncated":false,"runtime_version":"0.5.1"
-                }
-            }]
+            "result_ref":"run-fixture"
         }])),
         ..App::default()
     };
+    let codes = [
+        "session_missing",
+        "origin_denied",
+        "runtime_invalid",
+        "timeout",
+        "profile_busy",
+        "page_closed",
+        "page_ambiguous",
+        "cdp_unsupported",
+    ];
+    app.workflow_results.insert("run-fixture".into(), Ok(json!({
+        "workflow_revision":2,
+        "steps": codes.map(|code| json!({"failure_code":code})),
+        "artifacts":[{"result":{"rows":[["<script>selected text</script>"]],"page_ref":"pg_fixture","runtime_version":"0.5.2","runtime_generation":"fixture-gen"}}]
+    })));
     let html = render::view(&app);
     assert!(html.contains("&lt;script&gt;selected text&lt;/script&gt;"));
     assert!(!html.contains("<script>selected text</script>"));
-    assert!(html.contains("data-action=\"workflow-export\""));
-
-    app.workflow_runs
+    assert!(
+        html.contains("data-action=\"workflow-export-json\"")
+            && html.contains("data-action=\"workflow-export-csv\"")
+    );
+    for marker in
+        codes
+            .into_iter()
+            .chain(["Workflow revision", "pg_fixture", "fixture-gen", "0.5.2"])
+    {
+        assert!(html.contains(marker), "Missing {marker}");
+    }
+    let artifacts = &mut app
+        .workflow_results
+        .get_mut("run-fixture")
+        .expect("Fixture run")
         .as_mut()
-        .expect("fixture runs are available")[0]["artifacts"][0]["result"]["rows"] =
-        json!([["x".repeat(65_536)]]);
+        .expect("Fixture retained results")["artifacts"];
+    artifacts[0]["result"]["rows"] = json!([["x".repeat(65_536)]]);
     let html = render::view(&app);
-    assert!(!html.contains("data-action=\"workflow-export\""));
+    assert!(!html.contains("data-action=\"workflow-export-json\""));
     assert!(html.contains("Results exceed the supported preview and export limit"));
 }

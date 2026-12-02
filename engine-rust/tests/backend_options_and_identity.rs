@@ -20,6 +20,63 @@ use tower::ServiceExt;
 
 const HTTP_TOKEN: &str = "synthetic-browser-capability-test-token";
 
+use numera_core as core;
+#[allow(dead_code)]
+#[path = "common/browser_fixture.rs"]
+mod browser_fixture;
+
+#[test]
+fn owned_launch_passes_prepared_https_proxy_payload_to_the_sdk() -> TestResult {
+    use browser::launch::{self, PreparedLaunch};
+    use numera_core::{ownership::session::Session, proxy::Proxy};
+    let root = fresh();
+    let capture = root.path().join("https-launch.json");
+    for authenticated in [false, true] {
+        let mut profile = profile();
+        let mut proxy = json!({"server":"https://127.0.0.1:9"});
+        if authenticated {
+            proxy["username"] = "fixture-user".into();
+            proxy["password"] = "fixture-password".into();
+        }
+        profile.proxy = Some(Proxy::from_record(&proxy, false).map_err(std::io::Error::other)?);
+        let mut command =
+            browser_fixture::command(root.path(), "capture", json!({"capture":capture}))?;
+        let session = Session::admit(root.path(), &profile.id, "fixture-host")?;
+        let mut adapter = launch::open(
+            session,
+            profile,
+            &mut command,
+            PreparedLaunch {
+                backend: "playwright",
+                headless: true,
+                extra_args: &[],
+                cwd: root.path(),
+                home: root.path(),
+                country: None,
+                relay: None,
+                binary_options: Map::new(),
+            },
+            1000.0,
+        )?;
+        let frame: Value = serde_json::from_slice(&std::fs::read(&capture)?)?;
+        let proxy = &frame["options"]["proxy"];
+        let relay = reqwest::Url::parse(
+            proxy["server"]
+                .as_str()
+                .ok_or("No proxy server in launch payload")?,
+        )?;
+        assert_eq!(relay.scheme(), "http");
+        assert_eq!(relay.host_str(), Some("127.0.0.1"));
+        assert_ne!(relay.port(), Some(9));
+        assert_eq!(
+            *proxy,
+            json!({"server":relay.as_str().trim_end_matches('/')})
+        );
+        adapter.finish(std::time::Duration::from_secs(5))?;
+    }
+    Ok(())
+}
+
 struct Http {
     runtime: tokio::runtime::Runtime,
     app: Router,

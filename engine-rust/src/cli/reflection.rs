@@ -23,7 +23,8 @@ fn scalar(arg: &Arg) -> &'static str {
     }
 }
 pub(crate) fn strict_tool(name: &str) -> bool {
-    name.starts_with("page_")
+    matches!(name, "extract" | "list_pages" | "get_support_info")
+        || name.starts_with("page_")
         || name.starts_with("workflow_")
         || name.starts_with("scrapling_")
         || matches!(
@@ -35,7 +36,12 @@ pub(crate) fn strict_tool(name: &str) -> bool {
         )
         || matches!(
             name,
-            "profile_ip_check" | "fleet_sync" | "capabilities" | "cookies_export"
+            "profile_ip_check"
+                | "fleet_start"
+                | "fleet_stop"
+                | "fleet_sync"
+                | "capabilities"
+                | "cookies_export"
         )
 }
 fn schema(command: &Command, tool: &str) -> Value {
@@ -60,7 +66,7 @@ fn schema(command: &Command, tool: &str) -> Value {
                 "mode":{"type":"string","enum":["qa","extract"],"default":"qa"},
                 "schema_version":{"type":"integer","const":1},
                 "revision":{"type":"integer","minimum":1},
-                "retain_results":{"type":"boolean","default":false,"description":"Retain bounded selected extraction results in run history; required for background HTTP runs. Raw HTML is never stored."},
+                "retain_results":{"type":"boolean","default":false,"description":"Retain bounded selected results for 24 hours; required for background HTTP runs. Raw HTML is never stored."},
                 "profile_ids":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4,"uniqueItems":true},
                 "origins":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16},
                 "steps":{"type":"array","minItems":1,"maxItems":16,"items":{"oneOf":[
@@ -80,6 +86,10 @@ fn schema(command: &Command, tool: &str) -> Value {
         if strict_tool(tool) && name == "detach" {
             property["description"] =
                 "Use a local stdio MCP job; the HTTP transport runs these tools inline".into();
+        }
+        if tool == "workflow_run" && name == "page_bindings" {
+            property =
+                json!({"type":"object","maxProperties":4,"additionalProperties":{"type":"string"}});
         }
         if name == "profile_ids" {
             property["minItems"] = 1.into();
@@ -136,7 +146,11 @@ fn walk<'a>(command: &'a Command, path: Vec<String>, output: &mut Vec<(Vec<Strin
 }
 
 fn tool_name(path: &[String]) -> String {
-    if path == ["engines", "status"] {
+    if path == ["pages", "list"] {
+        "list_pages".into()
+    } else if path == ["support"] {
+        "get_support_info".into()
+    } else if path == ["engines", "status"] {
         "engine_providers".into()
     } else if path == ["profiles", "capabilities"] {
         "profile_capabilities".into()
@@ -198,6 +212,21 @@ pub(crate) fn argv_with_path(
         else {
             continue;
         };
+        if name == "workflow_run" && arg.get_id() == "page_bindings" {
+            if !value.is_object() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Page bindings must be a map",
+                ));
+            }
+            let bindings = crate::browser::workflows::page_bindings(Some(value))?;
+            flags.extend(
+                bindings
+                    .into_iter()
+                    .map(|(profile, page)| format!("--page-binding={profile}={page}")),
+            );
+            continue;
+        }
         if strict_tool(name) {
             let key = arg.get_id().as_str();
             let valid = if matches!(arg.get_action(), ArgAction::SetTrue | ArgAction::SetFalse) {

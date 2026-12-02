@@ -1,6 +1,6 @@
 # Architecture
 
-Numera Browser 0.38.1 implements its manager, browser preparation, dashboard,
+Numera Browser 0.39.0 implements its manager, browser preparation, dashboard,
 desktop shell and build tools in Rust. Tauri hosts the Rust/WASM dashboard in the
 OS WebView. A full server package serves that dashboard over HTTP; a CLI-only
 archive has no dashboard assets.
@@ -124,15 +124,18 @@ titlebar without enabling global Tauri IPC.
 ## Extraction and product workflows
 
 The Rust manager supervises the optional Scrapling process separately from the
-browser driver. Page extraction uses bounded HTML from a running profile and
-checks the requested origin. The independent updater pins a runtime for each
+browser driver. Scrapling 0.5.2 extracts bounded HTML from a selected page in a
+running profile and checks its session generation and origin. CDP attach is
+limited to Playwright, Patchright and CloakBrowser. Camoufox uses the parser.
+The independent updater pins a runtime for each
 extraction, verifies a candidate before activation and retains a known-good
 version for recovery.
 
-Saved product workflows are versioned. Run history records the aggregate outcome
-and per-profile results, without storing extracted page content in the run
-history. The dashboard can request cancellation while a background extraction
-run is active.
+Saved workflows have revisions. A run can bind a profile to an open page
+without saving that page reference in the definition. History stores outcomes
+and typed failures. With explicit retention, a separate, expiring store holds
+bounded results for preview and JSON or CSV export. The dashboard can request
+cancellation while a background extraction run is active.
 
 ## Ownership and shutdown
 

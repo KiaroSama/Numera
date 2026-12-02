@@ -5,6 +5,8 @@ pub(super) struct Fixture {
     runs: Vec<Value>,
     scrapling: Value,
     cancelled_extraction: Option<String>,
+    retained: Value,
+    expired: bool,
 }
 
 impl Default for Fixture {
@@ -13,6 +15,8 @@ impl Default for Fixture {
             definitions: vec![],
             runs: vec![],
             cancelled_extraction: None,
+            retained: Value::Null,
+            expired: false,
             scrapling: json!({"schema_version":1,"enabled":true,"available":true,"installed_version":"1.0","active_version":"1.0","latest_upstream_version":"2.0","known_good_version":"1.0","auto_update":false,"progress":"available","blocked_candidates":[],"runtimes":[],"active_generation":"fixture-old","previous_generation":null,"last_checked_utc":"2026-12-01T00:00:00Z","compatibility_reason":"Fixture ready","capabilities":{"page_html":true,"firefox":"parser_only","cdp_attach":false,"http_isolated":true,"request_recording":false,"retention":false,"ad_blocking":false,"shares_browser_identity":false}}),
         }
     }
@@ -32,12 +36,17 @@ impl Fixture {
             ("GET", "/api/providers/numera-core-v2") => {
                 json!({"status":"missing","contract_major":2,"reason":"Fixture binary missing"})
             }
+            ("GET", "/api/profiles/alpha/pages") => {
+                json!({"profile_id":"alpha","session_generation":7,"pages":[{"profile_id":"alpha","session_generation":7,"page_ref":"pg_fixture_a","origin":"https://example.org","title":"Fixture page","active":true}]})
+            }
             ("GET", "/api/integrations/scrapling/status") => self.scrapling.clone(),
             ("POST", "/api/integrations/scrapling/updates/check") => json!({"ok":true}),
             ("POST", "/api/integrations/scrapling/updates/apply") => {
                 self.scrapling["installed_version"] = json!("2.0");
                 self.scrapling["active_version"] = json!("2.0");
                 self.scrapling["progress"] = json!("current");
+                self.scrapling["health"] = json!("healthy");
+                self.scrapling["available"] = json!(true);
                 self.scrapling.clone()
             }
             ("PUT", "/api/integrations/scrapling/updates/config") => {
@@ -67,6 +76,28 @@ impl Fixture {
                 json!({"workflow":body})
             }
             ("GET", "/api/workflows/runs") => json!({"runs":self.runs}),
+            ("GET", "/api/workflows/runs/retained-run/results") if !self.expired => {
+                self.retained.clone()
+            }
+            ("POST", "/api/workflows/runs/retained-run/export") if !self.expired => {
+                let format = s(body, "format");
+                let content = if format == "csv" {
+                    "profile_id,step_index,rows\r\n\"alpha\",0,\"[[\"\"<b>Selected text</b>\"\"]]\"\r\n".into()
+                } else {
+                    self.retained["artifacts"].to_string()
+                };
+                json!({"format":format,"content":content,"count":1,"workflow_revision":2,"run_id":"retained-run"})
+            }
+            (
+                _,
+                "/api/workflows/runs/retained-run/results"
+                | "/api/workflows/runs/retained-run/export",
+            ) => {
+                return Some(response(
+                    json!({"code":"result_expired","error":"Fixture expired"}),
+                    410,
+                ));
+            }
             ("POST", path) if path.starts_with("/api/workflows/") && path.ends_with("/run") => {
                 let run = json!({"run_id":"fixture-run","workflow_id":self.definitions[0]["id"],"status":"queued","outcome":null});
                 self.runs.push(run.clone());
@@ -81,6 +112,56 @@ impl Fixture {
         };
         Some(response(value, 200))
     }
+}
+
+#[wasm_bindgen_test]
+async fn help_opens_from_navigation_and_palette_and_copies_the_wallet() {
+    let _h = mount(Engine::default(), false).await;
+    click(".ps-navitem[data-id=help]").await;
+    assert!(visible().contains("Help & Documentation"));
+    click("[data-action=nav][data-id=profiles]").await;
+    click("[data-action=commands]").await;
+    input("#command-query", "Go to Help");
+    assert!(visible().contains("Go to Help"));
+    click("[data-action=command]").await;
+    let text = visible();
+    assert!(text.contains("Thank you for using Numera Browser. If this project saves you time or helps your work, optional donations help support ongoing maintenance and signed releases."));
+    let donate = include_str!("../../README.md")
+        .split_once("## Donate")
+        .unwrap()
+        .1;
+    for (_, address) in donate.lines().filter_map(|line| line.split_once('`')) {
+        let address = address.split('`').next().unwrap();
+        assert!(text.contains(address), "Missing wallet address {address}");
+    }
+    assert_eq!(
+        document()
+            .query_selector_all(".ps-donate-table [data-action=copy-text]")
+            .unwrap()
+            .length(),
+        8
+    );
+
+    let navigator = window().navigator();
+    let clipboard = Reflect::get(navigator.as_ref(), &JsValue::from_str("clipboard")).unwrap();
+    let method = JsValue::from_str("writeText");
+    let original = Reflect::get(&clipboard, &method).unwrap();
+    let captured = Rc::new(RefCell::new(None));
+    let writes = captured.clone();
+    let write = Closure::<dyn FnMut(String) -> js_sys::Promise>::new(move |value| {
+        *writes.borrow_mut() = Some(value);
+        js_sys::Promise::resolve(&JsValue::UNDEFINED)
+    });
+    assert!(Reflect::set(&clipboard, &method, write.as_ref()).unwrap());
+    click(".ps-donate-table [data-action=copy-text]").await;
+    let copied = captured.take();
+    let toast = visible().contains("Copied.");
+    assert!(Reflect::set(&clipboard, &method, &original).unwrap());
+    assert_eq!(
+        copied.as_deref(),
+        Some("bc1qmth5m03pu5hujw5xw5jmywam3jj3sqwqupesdt")
+    );
+    assert!(toast, "Copy success must be visible");
 }
 
 #[wasm_bindgen_test]
@@ -104,6 +185,59 @@ async fn camoufox_editor_refuses_android_and_regenerates_stored_identity_on_conf
     click("[data-action=confirm]").await;
     until(|| visible().contains("Regeneration queued")).await;
     assert!(!visible().contains("private-seed") && !visible().contains("private-salt"));
+}
+
+#[wasm_bindgen_test]
+async fn scrapling_repairs_the_runtime_and_submits_chromium_page_controls() {
+    let mut engine = Engine::default();
+    engine.profiles[0]["status"] = json!("running");
+    engine.profiles[0]["engine"] = json!("patchright");
+    engine.profiles[1]["status"] = json!("running");
+    engine.profiles[1]["engine"] = json!("camoufox");
+    engine.parity.scrapling["active_version"] = json!("0.5.2");
+    engine.parity.scrapling["health"] = json!("broken");
+    engine.parity.scrapling["available"] = json!(false);
+    engine.parity.scrapling["capabilities"]["cdp_attach_runtime_ready"] = json!(true);
+    let h = mount(engine, false).await;
+    click("[data-action=nav][data-id=engines]").await;
+    until(|| visible().contains("broken") && visible().contains("0.5.2")).await;
+    assert!(visible().contains("Repair runtime"));
+    click("[data-action=scrapling-apply]").await;
+    click("[data-action=confirm]").await;
+    until(|| visible().contains("healthy")).await;
+    input("#parity-extract_profile", "alpha");
+    click("[data-action=parity-pages][data-id=alpha]").await;
+    assert!(visible().contains("https://example.org · Fixture page"));
+    input("#parity-extract_page", "pg_fixture_a");
+    input("#parity-extract_selector", "main");
+    assert!(exists("option[value=cdp_attach]:not([disabled])"));
+    input("#parity-extract_mode", "cdp_attach");
+    for key in ["extract_links", "extract_adaptive", "extract_new_context"] {
+        click(&format!("[data-action=scrapling-toggle][data-id={key}]")).await;
+    }
+    click("[data-action=scrapling-extract]").await;
+    let called = h.engine.borrow().calls.iter().any(|call| {
+        call.path == "/api/integrations/scrapling/extract"
+            && call.body["mode"] == "cdp_attach"
+            && call.body["page_ref"] == "pg_fixture_a"
+            && call.body["origin"] == "https://example.org"
+            && call.body["extract_links"] == true
+            && call.body["adaptive"] == true
+            && call.body["new_context"] == true
+    });
+    assert!(called);
+    input("#parity-extract_profile", "bravo");
+    assert!(exists("option[value=cdp_attach][disabled]"));
+    assert!(visible().contains("Camoufox/Firefox is parser_only; cdp_attach is Chromium-only"));
+    input("#parity-extract_mode", "isolated_http");
+    input("#parity-extract_url", "https://example.org/article");
+    click("[data-action=scrapling-extract]").await;
+    assert!(h.engine.borrow().calls.iter().any(|call| {
+        call.body["url"] == "https://example.org/article"
+            && call.body["mode"] == "isolated_http"
+            && call.body.get("profile_id").is_none()
+            && call.body.get("page_ref").is_none()
+    }));
 }
 
 #[wasm_bindgen_test]
@@ -153,7 +287,7 @@ async fn engines_load_provider_and_submit_bounded_scrapling_actions() {
     );
     assert_eq!(
         extraction.body,
-        json!({"schema_version":1,"job_id":job_id,"profile_id":"alpha","origin":"https://example.org","selector":"main","mode":"page_snapshot"})
+        json!({"schema_version":1,"job_id":job_id,"profile_id":"alpha","origin":"https://example.org","selectors":["main"],"mode":"owned_html","extract_links":false,"adaptive":false})
     );
 }
 
@@ -312,8 +446,10 @@ async fn scrapling_install_progress_refreshes_before_the_apply_response_finishes
 }
 
 #[wasm_bindgen_test]
-async fn workflow_retention_requires_explicit_choice_and_exports_selected_json_results() {
-    let h = mount(Engine::default(), false).await;
+async fn workflow_retention_binds_the_selected_page_and_exports_bounded_results() {
+    let mut engine = Engine::default();
+    engine.profiles[0]["status"] = json!("running");
+    let h = mount(engine, false).await;
     click("[data-action=nav][data-id=workflows]").await;
     until(|| visible().contains("No workflows saved.")).await;
     input("#parity-workflow_name", "Retained extraction");
@@ -328,7 +464,7 @@ async fn workflow_retention_requires_explicit_choice_and_exports_selected_json_r
             .iter()
             .any(|call| { call.method == "POST" && call.path == "/api/workflows" })
     );
-    assert!(visible().contains("Retain extracted results in run history"));
+    assert!(visible().contains("Retain extracted results"));
     click("[data-action=workflow-retain]").await;
     click("[data-action=workflow-save]").await;
     until(|| visible().contains("Retained extraction")).await;
@@ -338,32 +474,57 @@ async fn workflow_retention_requires_explicit_choice_and_exports_selected_json_r
             && call.body["retain_results"] == true
     }));
 
-    let artifacts = json!([{
-        "profile_id":"alpha","step":1,"origin":"https://example.org",
-        "selector":"main","result":{
-            "schema_version":1,"job_id":"fixture-job","status":"succeeded",
-            "rows":[["<b>Selected text</b>"]],"warnings":[],"truncated":false,
-            "runtime_version":"0.5.1"
-        }
-    }]);
-    h.engine.borrow_mut().parity.runs = vec![json!({
-        "run_id":"retained-run","workflow_id":"extract-fixture","retain_results":true,
-        "status":"completed","outcome":"succeeded","per_profile_results":[],
-        "artifacts":artifacts
-    })];
+    click("[data-action=parity-pages][data-id=alpha]").await;
+    assert!(visible().contains("Fixture page"));
+    input("select[data-field^=run_page_]", "pg_fixture_a");
+    click("[data-action=workflow-run]").await;
+    assert!(h.engine.borrow().calls.iter().any(|call| {
+        call.path.ends_with("/run") && call.body["page_bindings"] == json!({"alpha":"pg_fixture_a"})
+    }));
+
+    let artifacts = json!([{"profile_id":"alpha","result":{
+        "page_ref":"pg_fixture_a","runtime_version":"0.5.2","runtime_generation":"fixture-gen",
+        "rows":[["<b>Selected text</b>"]],"warnings":[],"truncated":false
+    }}]);
+    {
+        let mut engine = h.engine.borrow_mut();
+        engine.parity.retained = json!({"run_id":"retained-run","workflow_id":"extract-fixture","workflow_revision":2,"artifacts":artifacts,"steps":[{"failure_code":"page_closed"}]});
+        engine.parity.runs = vec![
+            json!({"run_id":"retained-run","workflow_id":"extract-fixture","result_ref":"retained-run","status":"completed","outcome":"partial"}),
+        ];
+    }
     click("[data-action=workflow-refresh]").await;
-    until(|| visible().contains("<b>Selected text</b>")).await;
-    assert!(!exists(".ps-workflow-artifacts b"));
+    click("[data-action=workflow-results][data-id=retained-run]").await;
+    assert!(visible().contains("<b>Selected text</b>") && visible().contains("page_closed"));
+    assert!(visible().contains("fixture-gen") && !exists(".ps-workflow-artifacts b"));
     let count = h.blobs.borrow().len();
-    click("[data-action=workflow-export][data-id=retained-run]").await;
-    until(|| h.blobs.borrow().len() == count + 1).await;
-    let blob = h.blobs.borrow()[count].clone();
-    assert_eq!(blob.type_(), "application/json");
-    let encoded = JsFuture::from(blob.text())
-        .await
-        .unwrap()
-        .as_string()
-        .unwrap();
-    let exported: Value = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(exported, artifacts);
+    click("[data-action=workflow-export-json][data-id=retained-run]").await;
+    click("[data-action=workflow-export-csv][data-id=retained-run]").await;
+    assert_eq!(h.blobs.borrow().len(), count + 2);
+    for (index, mime, expected) in [
+        (count, "application/json", artifacts.to_string()),
+        (
+            count + 1,
+            "text/csv",
+            "profile_id,step_index,rows\r\n\"alpha\",0,\"[[\"\"<b>Selected text</b>\"\"]]\"\r\n"
+                .into(),
+        ),
+    ] {
+        let blob = h.blobs.borrow()[index].clone();
+        assert_eq!(blob.type_(), mime);
+        assert_eq!(
+            JsFuture::from(blob.text())
+                .await
+                .unwrap()
+                .as_string()
+                .unwrap(),
+            expected
+        );
+    }
+    assert!(visible().contains("Workflow results downloaded."));
+    h.engine.borrow_mut().parity.expired = true;
+    click("[data-action=workflow-export-json][data-id=retained-run]").await;
+    assert!(visible().contains("The retained result expired."));
+    assert_eq!(h.blobs.borrow().len(), count + 2);
+    assert!(!exists("[data-action=workflow-export-json]"));
 }

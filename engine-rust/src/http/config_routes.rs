@@ -120,7 +120,7 @@ fn view(state: &Settings) -> Result<Value, ()> {
         json!({"default_engine":engine,"default_extensions":extensions,
         "headless_launch":config.get("headless_launch").is_some_and(truth),
         "folders":folders,"root":state.root.to_string_lossy(),"version":env!("CARGO_PKG_VERSION"),
-        "proxyCount":state.pool.list().map_err(|_| ())?.len()}),
+        "proxyCount":state.pool.list().map_err(|_| ())?.len(), "support_url":"/api/support"}),
     )
 }
 async fn read(State(state): State<Arc<Settings>>) -> Response {

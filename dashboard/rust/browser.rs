@@ -139,12 +139,15 @@ pub async fn handle(act: &str, id: &str) -> Result<(), ApiError> {
             | "scrapling-apply"
             | "scrapling-auto"
             | "scrapling-extract"
+            | "parity-pages"
+            | "workflow-results"
+            | "workflow-export-json"
+            | "workflow-export-csv"
             | "workflow-refresh"
             | "workflow-save"
             | "workflow-retain"
             | "workflow-run"
             | "workflow-cancel"
-            | "workflow-export"
             | "identity-regenerate"
     );
     if managed {

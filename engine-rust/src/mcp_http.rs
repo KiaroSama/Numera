@@ -54,6 +54,7 @@ pub(crate) fn handle_http(
                 if outcome.exit != 0
                     && outcome.payload.get("hint").is_none()
                     && outcome.payload.get("workflow_id").is_none()
+                    && !crate::mcp::is_fleet_result(&outcome.payload)
                     && !name.starts_with("scrapling_") =>
             {
                 let mut outcome = outcome;
@@ -125,10 +126,17 @@ pub(crate) fn http_tool(tool: &str) -> bool {
             | "workflow_cancel"
             | "scrapling_status"
             | "scrapling_extract"
+            | "extract"
+            | "get_support_info"
+            | "list_pages"
+            | "workflow_results"
+            | "workflow_export"
             | "scrapling_update_check"
             | "scrapling_update_apply"
             | "scrapling_update_config"
             | "engine_providers"
+            | "fleet_start"
+            | "fleet_stop"
             | "fleet_sync"
     )
 }

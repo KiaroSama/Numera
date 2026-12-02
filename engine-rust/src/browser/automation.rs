@@ -136,24 +136,41 @@ impl Automation<'_> {
         .map(|result| json!({"profile_id":id,"result":result}))
     }
 
-    pub(crate) fn html_snapshot(
+    pub(crate) fn list_pages(&self, id: &str) -> io::Result<Value> {
+        let id = crate::storage::paths::safe_id(id).map_err(io::Error::other)?;
+        self.sessions
+            .with_owned_page_details(id, |adapter, _| adapter.list_pages())?
+            .ok_or_else(|| super::owned_pages::Failure::SessionMissing.io())
+    }
+
+    pub(crate) fn extraction_page(
         &self,
         id: &str,
         origin: &str,
+        page_ref: Option<&str>,
         max_bytes: usize,
         budget: Duration,
-    ) -> Result<Value, RepoError> {
+        cdp: bool,
+    ) -> io::Result<Value> {
+        use super::owned_pages::Failure;
         let id = crate::storage::paths::safe_id(id).map_err(io::Error::other)?;
-        match self.sessions.with_owned_page(id, |adapter| {
-            adapter.html_snapshot(origin, max_bytes, budget)
-        })? {
-            Ok(snapshot) => Ok(snapshot),
-            Err(_) => Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "Open the profile in this service before extracting its current page",
-            )
-            .into()),
-        }
+        self.sessions
+            .with_owned_page_details(id, |adapter, details| {
+                if !cdp {
+                    return adapter.html_snapshot(origin, page_ref, max_bytes, budget, false);
+                }
+                if !adapter.supports_cdp() {
+                    return Err(Failure::CdpUnsupported.io());
+                }
+                let endpoint = details
+                    .and_then(|value| value["wsUrl"].as_str().zip(value["port"].as_u64()))
+                    .and_then(|(url, port)| cdp_endpoint(url, port))
+                    .ok_or_else(|| Failure::CdpUnavailable.io())?;
+                let mut page = adapter.html_snapshot(origin, page_ref, max_bytes, budget, true)?;
+                page["cdp_endpoint"] = endpoint.into();
+                Ok(page)
+            })?
+            .ok_or_else(|| Failure::SessionMissing.io())
     }
 
     pub(crate) fn with_page<T>(
@@ -195,6 +212,26 @@ impl Automation<'_> {
     }
 }
 
+fn cdp_endpoint(text: &str, port: u64) -> Option<String> {
+    let url = reqwest::Url::parse(text).ok()?;
+    let path = url.path().strip_prefix("/devtools/browser/")?;
+    if url.scheme() != "ws"
+        || url.host_str() != Some("127.0.0.1")
+        || url.port().map(u64::from) != Some(port)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || path.is_empty()
+        || !path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return None;
+    }
+    Some(url.into())
+}
+
 pub(crate) fn require_qa_profile(profile: &crate::models::Profile) -> io::Result<()> {
     if !matches!(profile.engine.as_str(), "" | "playwright")
         || profile.proxy.is_some()
@@ -214,6 +251,22 @@ pub(crate) fn invalid(message: &str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cdp_endpoint_requires_manager_loopback_browser_endpoint() {
+        assert!(
+            super::cdp_endpoint("ws://127.0.0.1:1111/devtools/browser/abc-123", 1111).is_some()
+        );
+        for url in [
+            "ws://example.test:1111/devtools/browser/abc",
+            "ws://127.0.0.1:1112/devtools/browser/abc",
+            "ws://user@127.0.0.1:1111/devtools/browser/abc",
+            "ws://127.0.0.1:1111/devtools/page/abc",
+            "ws://127.0.0.1:1111/devtools/browser/abc?secret=x",
+        ] {
+            assert!(super::cdp_endpoint(url, 1111).is_none());
+        }
+    }
+
     use super::*;
     #[test]
     fn actions_reject_nonlocal_urls_and_require_correct_fields() {

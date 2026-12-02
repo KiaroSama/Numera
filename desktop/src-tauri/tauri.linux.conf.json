@@ -1,4 +1,5 @@
 {
+  "mainBinaryName": "numera",
   "bundle": {
     "targets": ["appimage", "deb"]
   }

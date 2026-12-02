@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Numera</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Numera Browser</title>
 <style>
   /* ShardX dark tokens (see .ai/UI_THEME.md). Dark only: this page is on
      screen for a second or two before the real dashboard takes over. */
@@ -17,12 +18,11 @@
   .box { text-align: center; max-width: 34rem; padding: 2rem; }
   .mark {
     font-size: 2.6rem; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 1.4rem;
-    background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 100%);
-    -webkit-background-clip: text; background-clip: text; color: transparent;
+    color: #ecedf3;
   }
-  .bar { width: 13rem; height: 3px; margin: 0 auto 1.1rem; border-radius: 999px; background: #232734; overflow: hidden; }
+  .bar { width: min(13rem, 100%); height: 3px; margin: 0 auto 1.1rem; border-radius: 999px; background: #232734; overflow: hidden; }
   .bar i { display: block; width: 40%; height: 100%; border-radius: 999px;
-           background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 100%); animation: slide 1.1s ease-in-out infinite; }
+           background: #a78bfa; animation: slide 1.1s ease-in-out infinite; }
   @keyframes slide { 0% { transform: translateX(-110%) } 100% { transform: translateX(360%) } }
   @media (prefers-reduced-motion: reduce) { .bar i { animation: none; width: 100% } }
   #msg { color: #a6acbc; margin: 0; }
@@ -36,9 +36,9 @@
 </head>
 <body>
   <div class="box">
-    <p class="mark">Numera</p>
-    <div class="bar"><i></i></div>
-    <p id="msg">Starting the engine&hellip;</p>
+    <h1 class="mark">Numera Browser</h1>
+    <div class="bar" aria-hidden="true"><i></i></div>
+    <p id="msg" role="status">Starting the engine&hellip;</p>
     <pre id="err"></pre>
   </div>
   <script>

@@ -72,32 +72,6 @@ fn offline_metadata_leaves_active_generation_and_preferences_unchanged() -> io::
 }
 
 #[test]
-fn rollback_keeps_job_runtime_pinned_and_persists_blocked_candidate() -> io::Result<()> {
-    let mut temporary = Staging::new(&std::env::temp_dir(), "scrapling-rollback-test-")?;
-    let root = temporary.path()?;
-    fs::create_dir_all(directory(root))?;
-    let mut state = ScraplingManifest::default();
-    set_generations(&mut state, "candidate", Some("previous"));
-    state.installed_version = Some(VERSION.into());
-    state.active_version = Some(VERSION.into());
-    state.known_good_version = Some(VERSION.into());
-    state.runtimes = ["candidate", "previous"]
-        .map(|generation| RuntimeEntry {
-            version: VERSION.into(),
-            generation: generation.into(),
-        })
-        .into();
-    save(root, &state)?;
-    let pinned = runtime(root, &state, "candidate")?;
-    rollback(root, &pinned)?;
-    let state = read(root)?;
-    assert_eq!(active_generation(&state), Some("previous"));
-    assert_ne!(runtime(root, &state, "previous")?.python(), pinned.python());
-    assert_eq!(state.blocked_candidates, [VERSION]);
-    temporary.cleanup()
-}
-
-#[test]
 fn candidate_rejects_unapproved_version_and_hash() {
     let metadata = json!({"info":{"version":VERSION,"name":"scrapling"},"urls":[{"filename":WHEEL,"yanked":false,"url":format!("https://files.pythonhosted.org/packages/{WHEEL}"),"digests":{"sha256":SHA256}}]});
     assert!(candidate(&metadata).is_ok());
@@ -181,8 +155,9 @@ fn parser_runtime_provenance_requires_the_complete_locked_dependency_set()
         "implementation":report["environment"]["implementation_name"],
         "system":report["environment"]["platform_system"],
         "machine":report["environment"]["platform_machine"],
-        "cache_tag":"cpython-312", "executable_sha256":"a".repeat(64)
-    }, "packages":packages});
+        "cache_tag":"cpython-312", "abi":"cpython-312-x86_64-linux-gnu",
+        "interpreter_platform":"linux-x86_64", "supported_build":true, "executable_sha256":"a".repeat(64)
+    }, "packages":packages, "fetchers_available":false});
     let source = source.ok_or("Scrapling source URL missing")?;
     let validated = provenance(
         &serde_json::to_vec(&report)?,
@@ -291,25 +266,68 @@ fn legacy_parser_generations_report_unrecorded_provenance_without_losing_ownersh
     let mut manifest = ScraplingManifest::default();
     manifest.active_version = Some(VERSION.into());
     manifest.installed_version = Some(VERSION.into());
+    let legacy = "runtime-0.5.1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let venv = directory(root).join(legacy);
+    fs::create_dir_all(&venv)?;
     manifest.runtimes.push(RuntimeEntry {
-        version: VERSION.into(),
-        generation: "legacy".into(),
+        version: "0.5.1".into(),
+        generation: legacy.into(),
     });
-    set_generations(&mut manifest, "legacy", None);
+    set_generations(&mut manifest, legacy, None);
     save(root, &manifest)?;
-    let before = runtime(root, &manifest, "legacy")?;
     let status = status(root)?;
     assert_eq!(status["runtimes"][0]["provenance"]["state"], "unrecorded");
-    let reloaded = read(root)?;
-    assert_eq!(active_generation(&reloaded), Some("legacy"));
-    assert_eq!(
-        runtime(root, &reloaded, "legacy")?.python(),
-        before.python()
-    );
-    assert!(
-        !directory(root)
-            .join("legacy/numera-runtime-provenance.json")
-            .exists()
-    );
+    assert_eq!(status["health"], "broken");
+    assert_eq!(active_generation(&read(root)?), Some(legacy));
+    assert!(venv.is_dir());
+    assert!(!venv.join("numera-runtime-provenance.json").exists());
     temporary.cleanup()
+}
+
+#[test]
+fn extraction_pages_cdp_refusal_and_support_contract_are_typed()
+-> Result<(), Box<dyn std::error::Error>> {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use serde_json::Value;
+    use tower::ServiceExt;
+    let mut area = Staging::new(&std::env::temp_dir(), "owned-page-contract-")?;
+    let root = area.path()?;
+    let now = numera_core::native_entry::now()?;
+    let profile = numera_core::conversion::to_engine(
+        &json!({"id":"firefox-profile","name":"Firefox","engine":"camoufox","os":"windows","seed":42}),
+        now,
+    )?;
+    numera_core::storage::repo::ProfileRepo::new(root.into(), None).save(profile, now)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let app = numera_core::http::application::router(root.into(), "test-token", "", None, "fixture-host", Default::default()).await?;
+        let request = |method, path, value: Value| Request::builder().method(method).uri(path)
+            .header("authorization", "Bearer test-token").header("content-type", "application/json")
+            .body(Body::from(value.to_string()));
+        let pages = app.clone().oneshot(request("GET", "/api/profiles/firefox-profile/pages", Value::Null)?).await?;
+        assert_eq!(pages.status(), 409);
+        let arguments = json!({"mode":"cdp_attach","profile_id":"firefox-profile","origin":"https://example.test","selector":"p"});
+        let refusal = app.clone().oneshot(request("POST", "/api/integrations/scrapling/extract", arguments.clone())?).await?;
+        assert_eq!(refusal.status(), 422);
+        let refusal: Value = serde_json::from_slice(&to_bytes(refusal.into_body(), 32768).await?)?;
+        assert_eq!(refusal["failure_code"], "cdp_unsupported");
+        let mcp = app.clone().oneshot(request("POST", "/api/mcp", json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"extract","arguments":arguments}}))?).await?;
+        let mcp: Value = serde_json::from_slice(&to_bytes(mcp.into_body(), 32768).await?)?;
+        assert_eq!(mcp["result"]["isError"], true);
+        assert_eq!(mcp["result"]["structuredContent"]["failure_code"], "cdp_unsupported");
+        let support = app.clone().oneshot(request("GET", "/api/support", Value::Null)?).await?;
+        let support: Value = serde_json::from_slice(&to_bytes(support.into_body(), 32768).await?)?;
+        let mcp = app.oneshot(request("POST", "/api/mcp", json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_support_info","arguments":{}}}))?).await?;
+        let mcp: Value = serde_json::from_slice(&to_bytes(mcp.into_body(), 32768).await?)?;
+        assert_eq!(support, mcp["result"]["structuredContent"]);
+        assert_eq!(support["wallets"].as_array().ok_or("Wallets missing")?.len(), 8);
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })?;
+    area.cleanup()?;
+    Ok(())
 }

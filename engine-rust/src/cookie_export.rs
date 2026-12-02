@@ -6,8 +6,14 @@ use crate::{
     models::Profile,
     storage::repo::RepoError,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{io, path::Path};
+
+pub(crate) fn destination(args: &Map<String, Value>) -> Option<&str> {
+    args.get("out")
+        .and_then(Value::as_str)
+        .or_else(|| args.get("file").and_then(Value::as_str))
+}
 
 pub(crate) fn run(
     service: &Cookies<'_>,

@@ -10,7 +10,10 @@ use crate::{
     runtime_log::{NativePhase, RuntimeLog},
     storage::data_root,
 };
+#[path = "native_service_tools.rs"]
+mod service_tools;
 use serde_json::{Map, Value};
+use service_tools::{fleet_service, service_tool};
 use std::{
     io::{self, BufRead, IsTerminal, Read, Write},
     path::Path,
@@ -148,34 +151,28 @@ fn execute(
             result.map(|()| 0)
         };
     }
-    let scrapling_extract = args.get("command").and_then(Value::as_str) == Some("scrapling")
-        && args.get("scrapling_command").and_then(Value::as_str) == Some("extract");
+    let operation = args.get("command").and_then(Value::as_str);
+    let scrapling_extract = operation == Some("extract")
+        || (operation == Some("scrapling")
+            && args.get("scrapling_command").and_then(Value::as_str) == Some("extract"));
     if scrapling_extract && args.get("detach") == Some(&Value::Bool(true)) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Extraction runs inline so page content is never stored in job logs",
         ));
     }
+    if operation == Some("pages") {
+        let (payload, exit) = service_tool(
+            "list_pages",
+            serde_json::json!({"profile_id":args.get("profile_id")}),
+        )?;
+        if !output.json_mode() {
+            output.say(&serde_json::to_string_pretty(&payload)?, None)?;
+        }
+        return output.emit(&payload, exit);
+    }
     if scrapling_extract && args.get("profile_id").is_some_and(Value::is_string) {
-        let fields = [
-            "schema_version",
-            "job_id",
-            "profile_id",
-            "mode",
-            "origin",
-            "url",
-            "selector",
-            "selectors",
-            "max_bytes",
-            "deadline_ms",
-        ]
-        .into_iter()
-        .filter_map(|field| {
-            args.get(field)
-                .filter(|value| !value.is_null())
-                .map(|value| (field.to_owned(), value.clone()))
-        })
-        .collect::<Map<_, _>>();
+        let fields = crate::integrations::extraction_fields(args);
         let (payload, exit) = service_tool("scrapling_extract", serde_json::Value::Object(fields))?;
         if !output.json_mode() {
             output.say(
@@ -187,14 +184,15 @@ fn execute(
     }
     if args.get("command").and_then(Value::as_str) == Some("fleet") {
         return match fleet_service(args) {
-            Ok(payload) => {
+            Ok(outcome) => {
                 if !output.json_mode() {
                     output.say(
-                        &serde_json::to_string_pretty(&payload).map_err(io::Error::other)?,
+                        &serde_json::to_string_pretty(&outcome.payload)
+                            .map_err(io::Error::other)?,
                         None,
                     )?;
                 }
-                output.emit(&payload, 0)
+                output.emit(&outcome.payload, outcome.exit)
             }
             Err(error) => {
                 output.say(&error.to_string(), Some(Tone::Red))?;
@@ -370,7 +368,7 @@ pub fn dispatch(
         // Never fall back after a transport failure: the service may already have started the run.
         let (payload, exit) = service_tool(
             "workflow_run",
-            serde_json::json!({"id":id,"profile_ids":args.get("profile_ids")}),
+            serde_json::json!({"id":id,"profile_ids":args.get("profile_ids"),"page_bindings":crate::browser::workflows::page_bindings(args.get("page_bindings"))?}),
         )?;
         if !output.json_mode() {
             output.say(
@@ -632,6 +630,16 @@ pub fn dispatch(
                 if output.emitted() {
                     Ok(value.exit)
                 } else {
+                    if !output.json_mode()
+                        && (matches!(operation, "support" | "extract")
+                            || (operation == "workflow"
+                                && matches!(
+                                    args.get("workflow_command").and_then(Value::as_str),
+                                    Some("results" | "export")
+                                )))
+                    {
+                        output.say(&serde_json::to_string_pretty(&value.payload)?, None)?;
+                    }
                     output.emit(&value.payload, value.exit)
                 }
             })
@@ -643,50 +651,6 @@ pub fn dispatch(
         "Shutdown",
     );
     result
-}
-
-fn fleet_service(args: &Map<String, Value>) -> io::Result<Value> {
-    let (payload, exit) = service_tool(
-        "fleet_sync",
-        serde_json::json!({"profile_ids":args.get("profile_ids"),"action":args.get("action"),"url":args.get("url")}),
-    )?;
-    if exit != 0 {
-        return Err(io::Error::other(
-            payload["error"].as_str().unwrap_or("Fleet command failed"),
-        ));
-    }
-    Ok(payload)
-}
-
-fn service_tool(name: &str, arguments: Value) -> io::Result<(Value, i32)> {
-    let endpoint =
-        std::env::var("NUMERA_API_URL").unwrap_or_else(|_| "http://127.0.0.1:8787".into());
-    let token = std::env::var("NUMERA_API_TOKEN").ok();
-    let bridge = crate::mcp_bridge::Bridge::new(&endpoint, token.as_deref(), false)?;
-    let request = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params": {
-        "name":name,"arguments":arguments
-    }});
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let response = runtime
-        .block_on(bridge.request(&request))?
-        .ok_or_else(|| io::Error::other("Service response is missing"))?;
-    if response["id"] != 1 {
-        return Err(io::Error::other("Service response ID does not match"));
-    }
-    let result = &response["result"];
-    let payload = &result["structuredContent"];
-    if payload.is_null() {
-        return Err(io::Error::other(
-            "The running service did not return a structured result",
-        ));
-    }
-    let exit = result["_meta"]["exitCode"]
-        .as_i64()
-        .and_then(|code| i32::try_from(code).ok())
-        .unwrap_or_else(|| i32::from(result["isError"] == true));
-    Ok((payload.clone(), exit))
 }
 
 fn serve(

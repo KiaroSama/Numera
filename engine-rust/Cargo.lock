@@ -1540,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "numera-core"
-version = "0.38.1"
+version = "0.39.0"
 dependencies = [
  "aes 0.9.4",
  "axum",
@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "numera-dashboard"
-version = "0.38.1"
+version = "0.39.0"
 dependencies = [
  "ferrav",
  "js-sys",

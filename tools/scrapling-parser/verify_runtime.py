@@ -19,7 +19,9 @@ import time
 
 
 OUTPUT_LIMIT = 1024 * 1024
-EXPECTED_VERSION = "0.5.1"
+EXPECTED_VERSION = "0.5.2"
+EXPECTED_WHEEL = "scrapling-0.5.2-py3-none-any.whl"
+EXPECTED_SHA256 = "b5a6b5fb98d8c61e60af69ebc7d420dbffcd7c5ea94f2a81491333f57c6a6bda"
 LOG = logging.getLogger("scrapling-parser-ci")
 
 
@@ -186,6 +188,9 @@ def verify(args, report):
             name, version, checksum = canonical(parts[0]), parts[1], digest(path)
             require(name in packages and version == packages[name]["version"] and checksum in packages[name]["hashes"],
                     "A downloaded wheel is outside the reviewed lock")
+            if name == "scrapling":
+                require(path.name == EXPECTED_WHEEL and checksum == EXPECTED_SHA256,
+                        "Scrapling does not match the reviewed wheel")
             wheels.append({"name": name, "version": version, "filename": path.name, "sha256": checksum, "size": path.stat().st_size})
         require(len(wheels) == len(packages) and {item["name"] for item in wheels} == set(packages),
                 "The wheelhouse must contain exactly one artifact per locked dependency")
@@ -201,6 +206,7 @@ def verify(args, report):
         provenance = inspect(runner, python, inspector, "inspect-verified-runtime")
         installed = {key: value for key, value in provenance["packages"].items() if key not in {"pip", "setuptools"}}
         require(installed == {name: item["version"] for name, item in packages.items()}, "Installed runtime versions differ from the complete reviewed lock")
+        require(provenance["fetchers_available"] is False, "The parser-only lock must not include fetchers")
         report["runtime"] = provenance
 
         wrong = directory / "wrong-hash.txt"
@@ -224,6 +230,9 @@ def verify(args, report):
             ("unicode-byte-bound", "<p>" + "é🍇" * 10 + "</p>", ["p::text"], 5, False, "succeeded", [["é"]], True),
             ("invalid-selector", "<p>Alpha</p>", ["["], 1024, False, "invalid_selector", [], False),
             ("snapshot-truncation", "<p>Alpha</p>", ["p::text"], 1024, True, "succeeded", [["Alpha"]], True),
+            ("xpath-scalars", "<main><p>Alpha</p><p>Beta</p></main>", ["string(//p[1])", "count(//p)", "boolean(//p)"], 1024, False, "succeeded", [["Alpha"], ["2.0"], ["true"]], False),
+            ("base-href-links", '<base href="/folder/"><a href="child">web</a><a href="file:///secret">file</a>', ["a::text"], 1024, False, "succeeded", [["web", "file"]], False),
+            ("adaptive-css", "<p>Alpha</p>", ["p::text"], 1024, False, "succeeded", [["Alpha"]], False),
             ("match-count-bound", "<p>Alpha</p>" * 201, ["p::text"], 32768, False, "succeeded", [["Alpha"] * 200], True),
         ]
         report["worker_cases"] = []
@@ -231,6 +240,10 @@ def verify(args, report):
             job_id = f"parser-ci-{name}"
             request = {"schema_version": 1, "job_id": job_id, "html_snapshot": html,
                        "selectors": selectors, "max_bytes": maximum, "truncated": prior_truncation}
+            if name == "base-href-links":
+                request.update(base_url="https://example.test/original/", extract_links=True)
+            if name == "adaptive-css":
+                request.update(adaptive=True, base_url="https://example.test/")
             path = directory / "request.json"
             path.write_text(json.dumps(request, ensure_ascii=True), encoding="utf-8")
             try:
@@ -242,13 +255,15 @@ def verify(args, report):
                     and result["runtime_version"] == EXPECTED_VERSION, f"{name}: worker correlation/version mismatch")
             require(result["status"] == status and result["rows"] == rows and result["truncated"] is truncated,
                     f"{name}: worker did not meet its bounded extraction contract")
+            require(result["links"] == (["https://example.test/folder/child"] if name == "base-href-links" else []),
+                    f"{name}: unexpected links")
             total = sum(len(item.encode("utf-8")) for row in result["rows"] for item in row)
             require(total <= maximum and all(len(row) <= 200 for row in result["rows"]), f"{name}: worker exceeded its output limits")
-            require(result["warnings"] == (["Invalid CSS selector"] if status == "invalid_selector" else []),
+            require(result["warnings"] == (["Invalid CSS or XPath selector"] if status == "invalid_selector" else []),
                     f"{name}: unexpected worker warning")
             report["worker_cases"].append({"name": name, "passed": True, "status": status,
                 "selected_bytes": total, "truncated": truncated, "correlation_verified": True})
-        LOG.info("All five actual parser cases and both dependency negative controls passed")
+        LOG.info("All parser cases and both dependency negative controls passed")
         LOG.warning("This parser-only gate does not exercise browser control or Python-free product installation")
 
 

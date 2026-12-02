@@ -520,16 +520,31 @@ fn build_desktop(
         .ok_or("Desktop product name missing")?;
     let mut bundle = desktop_bundle_resources(&identity.platform, &runtime, product)?;
     bundle["targets"] = json!(bundles);
-    write_json(
-        &config,
-        &json!({"build":{"frontendDist":desktop_tool_path(&root.join("dashboard/dist"))?}, "bundle":bundle}),
-    )?;
+    write_json(&config, &json!({"bundle":bundle}))?;
     let mut build = Command::new(cargo());
     build
         .args(["tauri", "build", "--ci", "--verbose", "--config"])
         .arg(&config)
         .current_dir(root.join("desktop"))
         .env("CARGO_TARGET_DIR", work.join("target"));
+    if identity.platform == "windows" {
+        for key in [
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS",
+            "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS",
+        ] {
+            let mut flags = env::var_os(key).unwrap_or_default();
+            if !flags
+                .to_string_lossy()
+                .contains("target-feature=+crt-static")
+            {
+                if !flags.is_empty() {
+                    flags.push(" ");
+                }
+                flags.push("-C target-feature=+crt-static");
+            }
+            build.env(key, flags);
+        }
+    }
     // Product artifacts are unsigned. Ambient credentials must not turn an
     // explicitly unsigned build into a signing/notarization operation.
     for secret in [
@@ -558,18 +573,18 @@ fn build_desktop(
     }
     crate::product_diagnostics::execute(root, &mut build, &work.join("tauri-build.log"))
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let shell = work
-        .join("target/release")
-        .join(if identity.platform == "windows" {
-            "numera.exe"
-        } else {
-            "numera"
-        });
+    let output = work.join("target/release");
+    let (artifact, staged) = match identity.platform.as_str() {
+        "windows" => ("Numera Browser.exe", "Numera Browser.exe"),
+        "macos" => ("Numera Browser", "numera"),
+        _ => ("numera", "numera"),
+    };
+    let mut shell = output.join(artifact);
+    if identity.platform == "windows" && !shell.is_file() {
+        shell = output.join("numera.exe");
+    }
     inspect(identity, &shell, "desktop")?;
-    resources::copy_file(
-        &shell,
-        &stage.join(shell.file_name().ok_or("desktop filename missing")?),
-    )?;
+    resources::copy_file(&shell, &stage.join(staged))?;
     let bundle_root = work.join("target/release/bundle");
     for target in bundles {
         let directory = bundle_root.join(match target.as_str() {

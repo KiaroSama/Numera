@@ -27,6 +27,27 @@ fn start(
     root: &Path,
     cancelled: impl FnMut() -> bool,
 ) -> Result<Value, SpawnFailure> {
+    if args.get("command").and_then(Value::as_str) == Some("cookies")
+        && args.get("cookies_command").and_then(Value::as_str) == Some("export")
+        && crate::cookie_export::destination(args).is_none_or(|path| path.trim().is_empty())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Detached cookie export requires a destination file (--out <path> or file argument); omit --detach for foreground inline export.",
+        ).into());
+    }
+    if args.get("command").and_then(Value::as_str) == Some("workflow")
+        && matches!(
+            args.get("workflow_command").and_then(Value::as_str),
+            Some("results" | "export")
+        )
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Read or export workflow results in the foreground to keep them out of job logs",
+        )
+        .into());
+    }
     if args.get("command").and_then(Value::as_str) == Some("workflow")
         && args.get("workflow_command").and_then(Value::as_str) == Some("run")
         && let Some(id) = args.get("id").and_then(Value::as_str)
@@ -177,6 +198,8 @@ pub(crate) fn tool(
             let error = failure.into_io_error();
             if unresolved || error.kind() == io::ErrorKind::ConnectionAborted || cancelled() {
                 Err(error.into())
+            } else if error.kind() == io::ErrorKind::InvalidInput {
+                crate::mcp_http::input_error(error.to_string()).map_err(Failure::from)
             } else {
                 crate::mcp::tool_result(Outcome::failed(error.to_string())).map_err(Failure::from)
             }

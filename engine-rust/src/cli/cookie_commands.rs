@@ -44,10 +44,7 @@ impl Cookies<'_> {
             Some("export") => cookie_export::run(
                 self,
                 reference,
-                args.get("out")
-                    .and_then(Value::as_str)
-                    .or_else(|| args.get("file").and_then(Value::as_str))
-                    .map(Path::new),
+                crate::cookie_export::destination(args).map(Path::new),
                 args.get("format").and_then(serde_json::Value::as_str),
                 engine,
                 time,

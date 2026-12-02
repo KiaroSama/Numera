@@ -2,30 +2,25 @@
 #[path = "scrapling_provenance.rs"]
 mod provenance;
 
-use super::{
-    scrapling,
-    worker_protocol::{ExtractStatus, ParserRequest, SCHEMA_VERSION},
-};
-use crate::{
-    ownership::capture,
-    storage::{archive_paths::Staging, atomic, locks::DataLock},
-};
+#[path = "scrapling_runtime_install.rs"]
+mod install;
+
+use super::worker_protocol::SCHEMA_VERSION;
+use crate::storage::{archive_paths::Staging, atomic, locks::DataLock};
+use install::{fetch, install, parser_check};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
-const VERSION: &str = "0.5.1";
-const WHEEL: &str = "scrapling-0.5.1-py3-none-any.whl";
-const SHA256: &str = "c9eb0ef22a05e00e19827a179544fea2bc91b663585f637d428453d3b00ceb17";
+const VERSION: &str = "0.5.2";
+const WHEEL: &str = "scrapling-0.5.2-py3-none-any.whl";
+const SHA256: &str = "b5a6b5fb98d8c61e60af69ebc7d420dbffcd7c5ea94f2a81491333f57c6a6bda";
 const METADATA: &str = "https://pypi.org/pypi/scrapling/json";
-const NETWORK_BUDGET: Duration = Duration::from_secs(12);
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct RuntimeEntry {
@@ -73,7 +68,14 @@ impl Default for ScraplingManifest {
 pub(super) struct Runtime {
     pub version: String,
     pub python: PathBuf,
-    generation: String,
+    pub(super) generation: String,
+    provenance: provenance::Provenance,
+}
+
+impl Runtime {
+    pub(super) fn fetchers_available(&self) -> bool {
+        self.provenance.fetchers_available
+    }
 }
 
 fn directory(root: &Path) -> PathBuf {
@@ -83,7 +85,9 @@ fn manifest_path(root: &Path) -> PathBuf {
     directory(root).join("manifest.json")
 }
 fn read(root: &Path) -> io::Result<ScraplingManifest> {
-    let path = manifest_path(root);
+    read_manifest(&manifest_path(root))
+}
+fn read_manifest(path: &Path) -> io::Result<ScraplingManifest> {
     match path.symlink_metadata() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(ScraplingManifest::default());
@@ -122,22 +126,57 @@ fn disabled() -> bool {
 }
 
 pub(crate) fn status(root: &Path) -> io::Result<Value> {
-    let mut result = serde_json::to_value(read(root)?)?;
+    let state = read(root)?;
+    let generation = state.active_generation.as_deref();
+    let enabled = !disabled();
+    let active = generation.map(|id| runtime(root, &state, id));
+    let health = match &active {
+        Some(Ok(_)) if enabled => "healthy",
+        Some(_) => "broken",
+        None => "missing",
+    };
+    let fetchers =
+        enabled && matches!(&active, Some(Ok(runtime)) if runtime.provenance.fetchers_available);
+    let mut result = serde_json::to_value(&state)?;
     if let Some(runtimes) = result["runtimes"].as_array_mut() {
         for runtime in runtimes {
             runtime["provenance"] = runtime["generation"]
                 .as_str()
-                .filter(|generation| crate::storage::paths::safe_id(generation).is_ok())
-                .map(|generation| provenance::status(&directory(root).join(generation)))
+                .and_then(|generation| generation_directory(root, generation).ok())
+                .map(|directory| provenance::status(&directory))
                 .unwrap_or_else(|| json!({"state":"invalid"}));
         }
     }
     if result["progress"] == "installing" && lock(root)?.acquire(Duration::ZERO).is_ok() {
         result["progress"] = "interrupted".into();
     }
-    result["enabled"] = (!disabled()).into();
-    result["available"] = (!disabled() && result["active_version"].is_string()).into();
-    result["capabilities"] = json!({"page_html":true,"firefox":"parser_only","cdp_attach":false,"http_isolated":true,"request_recording":false,"retention":false,"ad_blocking":false,"shares_browser_identity":false});
+    if !enabled {
+        result["compatibility_reason"] = "Scrapling is disabled".into();
+    } else if health == "broken" && result["progress"] == "current" {
+        result["progress"] = "available".into();
+        result["compatibility_reason"] =
+            "The active Scrapling runtime is broken; apply the reviewed version to repair it"
+                .into();
+    }
+    result["enabled"] = enabled.into();
+    result["available"] = (health == "healthy").into();
+    result["health"] = health.into();
+    result["version"] = VERSION.into();
+    result["generation"] = json!(generation);
+    result["provenance"] = result["runtimes"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["generation"].as_str() == generation)
+        })
+        .map(|row| row["provenance"].clone())
+        .unwrap_or(Value::Null);
+    result["capabilities"] = json!({"owned_html":true,"isolated_http":true,
+        "cdp_attach_engines":["playwright","patchright","cloak"],
+        "cdp_attach_disabled_engines":["camoufox"],"cdp_attach_runtime_ready":fetchers,
+        "features":["base_href_links","skip_file_links","adaptive_selectors","xpath_scalars","executable_path_env"],
+        "page_html":true,"firefox":"parser_only","cdp_attach":true,"http_isolated":true,
+        "request_recording":false,"retention":false,"ad_blocking":false,"shares_browser_identity":false});
     Ok(result)
 }
 
@@ -163,7 +202,60 @@ pub(super) fn active(root: &Path) -> io::Result<Option<Runtime>> {
     runtime(root, &manifest, generation).map(Some)
 }
 
+fn validate_generation_id(id: &str) -> io::Result<()> {
+    let hex = |value: &str| {
+        value.len() == 32
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    let valid = id.len() <= 64
+        && if let Some(value) = id.strip_prefix("gen-") {
+            hex(value)
+        } else if let Some(value) = id.strip_prefix("runtime-") {
+            if value.contains('.') {
+                value.rsplit_once('-').is_some_and(|(version, suffix)| {
+                    hex(suffix)
+                        && version.split('.').count() == 3
+                        && version.split('.').all(|part| {
+                            !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+                        })
+                })
+            } else {
+                value.split('-').all(|part| {
+                    !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                })
+            }
+        } else {
+            false
+        };
+    if valid {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid Scrapling generation ID",
+        ))
+    }
+}
+
+fn generation_directory(root: &Path, generation: &str) -> io::Result<PathBuf> {
+    validate_generation_id(generation)?;
+    let directory = directory(root);
+    let path = directory.join(generation);
+    if !path.symlink_metadata()?.is_dir()
+        || path.canonicalize()? != directory.canonicalize()?.join(generation)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Scrapling generation is not a contained directory",
+        ));
+    }
+    Ok(path)
+}
+
 fn runtime(root: &Path, manifest: &ScraplingManifest, generation: &str) -> io::Result<Runtime> {
+    let path = generation_directory(root, generation)?;
     let item = manifest
         .runtimes
         .iter()
@@ -174,11 +266,14 @@ fn runtime(root: &Path, manifest: &ScraplingManifest, generation: &str) -> io::R
                 "Active Scrapling generation is not compatible",
             )
         })?;
-    crate::storage::paths::safe_id(generation).map_err(io::Error::other)?;
+    let python = interpreter(&path);
+    let record = provenance::load(&path)?;
+    provenance::verify_interpreter(&record, &python)?;
     Ok(Runtime {
         version: item.version.clone(),
-        python: interpreter(&directory(root).join(generation)),
+        python,
         generation: generation.into(),
+        provenance: record,
     })
 }
 
@@ -193,13 +288,19 @@ pub(super) fn rollback(root: &Path, failed: &Runtime) -> io::Result<()> {
         &mut state,
         "Active Scrapling runtime failed its startup or protocol check",
     );
-    state.active_generation = state.previous_generation.take();
-    state.active_version = state
-        .active_generation
-        .as_deref()
-        .map(|g| runtime(root, &state, g).map(|r| r.version))
-        .transpose()?;
-    state.known_good_version.clone_from(&state.active_version);
+    if let Some(previous) = state.previous_generation.as_deref()
+        && previous != failed.generation
+        && let Ok(runtime) = runtime(root, &state, previous)
+    {
+        state.active_generation = state.previous_generation.take();
+        state.active_version = Some(runtime.version);
+        state.known_good_version.clone_from(&state.active_version);
+    } else {
+        state.known_good_version = None;
+    }
+    state
+        .runtimes
+        .retain(|entry| entry.generation != failed.generation);
     save(root, &state)
 }
 
@@ -350,9 +451,28 @@ fn install_if(
     if automatic && !manifest.auto_update {
         return status(root);
     }
-    let candidate = update_metadata(&mut manifest)?;
-    let Some(url) = candidate.filter(|_| manifest.active_version.as_deref() != Some(VERSION))
-    else {
+    let repair = needs_install(root, &manifest);
+    if !automatic && repair && manifest.active_generation.is_some() {
+        manifest
+            .blocked_candidates
+            .retain(|version| version != VERSION);
+    }
+    let mut candidate = update_metadata(&mut manifest)?;
+    if candidate.is_none()
+        && repair
+        && !automatic
+        && manifest.active_generation.is_some()
+        && manifest.progress == "incompatible"
+        && manifest.latest_upstream_version.as_deref() != Some(VERSION)
+    {
+        // The latest release stays visible; repair can still use the reviewed wheel.
+        let approved = format!("https://pypi.org/pypi/scrapling/{VERSION}/json");
+        candidate = fetch(&approved, 4 * 1024 * 1024)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|body| self::candidate(&body).ok());
+    }
+    let Some(url) = candidate.filter(|_| repair) else {
         save(root, &manifest)?;
         return status(root);
     };
@@ -370,23 +490,27 @@ fn install_if(
         "scrapling",
         "Installing an isolated runtime candidate",
     );
-    match install(root, &url, &mut cancelled) {
-        Ok(entry) => {
-            manifest
-                .previous_generation
-                .clone_from(&manifest.active_generation);
-            manifest.active_generation = Some(entry.generation.clone());
-            manifest.installed_version = Some(entry.version.clone());
-            manifest.active_version = Some(entry.version.clone());
-            manifest.known_good_version = Some(entry.version.clone());
-            manifest.progress = "current".into();
-            manifest.compatibility_reason = None;
-            manifest.runtimes.push(entry);
+    match install(root, &url, &mut cancelled).and_then(|(entry, staging)| {
+        let next = checked_activation(root, &manifest, entry, |runtime| {
+            parser_check(runtime, &mut cancelled)
+        })?;
+        if cancelled() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Scrapling update cancelled",
+            ));
+        }
+        save(root, &next)?;
+        staging.keep();
+        Ok(())
+    }) {
+        Ok(()) => {
             log.event(
                 "INFO",
                 "scrapling",
-                "Runtime passed parser and protocol checks",
+                "Reloaded runtime passed parser and protocol checks",
             );
+            return status(root);
         }
         Err(error) if error.kind() == io::ErrorKind::Interrupted || cancelled() => {
             manifest.progress = "cancelled".into();
@@ -400,7 +524,11 @@ fn install_if(
         {
             block(
                 &mut manifest,
-                "Scrapling candidate failed integrity or parser checks",
+                if error.kind() == io::ErrorKind::Unsupported {
+                    "Scrapling requires a supported 64-bit CPython 3.11-3.15 build on Windows or Linux"
+                } else {
+                    "Scrapling candidate failed integrity or parser checks"
+                },
             );
             log.event(
                 "WARNING",
@@ -424,6 +552,46 @@ fn install_if(
     status(root)
 }
 
+fn needs_install(root: &Path, manifest: &ScraplingManifest) -> bool {
+    manifest
+        .active_generation
+        .as_deref()
+        .is_none_or(|generation| runtime(root, manifest, generation).is_err())
+}
+
+fn checked_activation(
+    root: &Path,
+    manifest: &ScraplingManifest,
+    entry: RuntimeEntry,
+    check: impl FnOnce(&Runtime) -> io::Result<()>,
+) -> io::Result<ScraplingManifest> {
+    let mut next = manifest.clone();
+    next.previous_generation = [&manifest.active_generation, &manifest.previous_generation]
+        .into_iter()
+        .filter_map(|generation| generation.as_deref())
+        .find(|generation| {
+            *generation != entry.generation.as_str() && runtime(root, manifest, generation).is_ok()
+        })
+        .map(str::to_owned);
+    next.active_generation = Some(entry.generation.clone());
+    next.installed_version = Some(entry.version.clone());
+    next.active_version = Some(entry.version.clone());
+    next.known_good_version = Some(entry.version.clone());
+    next.progress = "current".into();
+    next.compatibility_reason = None;
+    next.blocked_candidates
+        .retain(|version| version != &entry.version);
+    let generation = entry.generation.clone();
+    next.runtimes.push(entry);
+    let mut scratch = Staging::new(&directory(root), "activation-")?;
+    let path = scratch.path()?.join("manifest.json");
+    atomic::write_json(&path, &serde_json::to_value(next)?)?;
+    let reloaded = read_manifest(&path)?;
+    check(&runtime(root, &reloaded, &generation)?)?;
+    scratch.cleanup()?;
+    Ok(reloaded)
+}
+
 fn interpreter(dir: &Path) -> PathBuf {
     dir.join(if cfg!(windows) {
         "Scripts/python.exe"
@@ -432,267 +600,7 @@ fn interpreter(dir: &Path) -> PathBuf {
     })
 }
 
-fn install(
-    root: &Path,
-    url: &reqwest::Url,
-    mut cancelled: impl FnMut() -> bool,
-) -> io::Result<RuntimeEntry> {
-    let directory = directory(root);
-    let mut scratch = Staging::new(&directory, "install-input-")?;
-    let input = scratch.path()?;
-    let wheel = input.join(WHEEL);
-    let bytes = fetch(url.as_str(), 512 * 1024)?;
-    if Sha256::digest(&bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>()
-        != SHA256
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Scrapling wheel hash mismatch",
-        ));
-    }
-    fs::write(&wheel, bytes)?;
-    let requirements = input.join("requirements.txt");
-    fs::write(&requirements, provenance::install_requirements()?)?;
-    let install_report = input.join("install-report.json");
-    // Venv launchers contain the absolute creation path; only the manifest is moved atomically.
-    let candidate = Staging::new(&directory, "runtime-0.5.1-")?;
-    let path = candidate.path()?;
-    let python = std::env::var_os("NUMERA_SCRAPLING_PYTHON").map_or_else(
-        || {
-            PathBuf::from(if cfg!(windows) {
-                "python.exe"
-            } else {
-                "python3"
-            })
-        },
-        PathBuf::from,
-    );
-    run(scrapling::python(&python).arg("-c").arg("import sys, venv; assert sys.version_info >= (3,11); venv.EnvBuilder(with_pip=True).create(sys.argv[1])").arg(path).current_dir(input), &mut cancelled)?;
-    let executable = interpreter(path);
-    run(
-        scrapling::python(&executable)
-            .arg("-m")
-            .arg("pip")
-            .arg("--isolated")
-            .arg("--disable-pip-version-check")
-            .arg("--no-input")
-            .arg("--no-cache-dir")
-            .arg("install")
-            .arg("--quiet")
-            .arg("--only-binary=:all:")
-            .arg("--require-hashes")
-            .arg("--no-deps")
-            .arg("--index-url")
-            .arg("https://pypi.org/simple/")
-            .arg("--report")
-            .arg(&install_report)
-            .arg("--requirement")
-            .arg(&requirements)
-            .current_dir(input),
-        &mut cancelled,
-    )?;
-    run(
-        scrapling::python(&executable)
-            .args([
-                "-m",
-                "pip",
-                "--isolated",
-                "--disable-pip-version-check",
-                "check",
-            ])
-            .current_dir(input),
-        &mut cancelled,
-    )?;
-    let inspection = run_output(
-        scrapling::python(&executable)
-            .arg("-c")
-            .arg(provenance::INSPECT)
-            .current_dir(input),
-        &mut cancelled,
-    )?;
-    let provenance = provenance::validate(
-        &provenance::read_bounded(&install_report, provenance::MAX_REPORT)?,
-        &inspection,
-        &wheel.canonicalize()?,
-        url.as_str(),
-    )?;
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| io::Error::other("Invalid runtime directory name"))?;
-    let generation = file_name.to_owned();
-    let runtime = Runtime {
-        version: VERSION.into(),
-        python: executable,
-        generation: generation.clone(),
-    };
-    let selectors = ["p::text".to_owned()];
-    let health = ParserRequest {
-        schema_version: SCHEMA_VERSION,
-        job_id: "health",
-        html_snapshot: "<p>numera-health</p>",
-        selectors: &selectors,
-        max_bytes: 256,
-        truncated: false,
-    };
-    let response = scrapling::parse(&runtime, &health, Duration::from_secs(8), &mut cancelled)
-        .map_err(|error| {
-            if error.kind() == io::ErrorKind::Interrupted {
-                error
-            } else {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Scrapling parser startup or protocol check failed",
-                )
-            }
-        })?;
-    if response.status != ExtractStatus::Succeeded || response.rows != [["numera-health"]] {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Scrapling health extraction failed",
-        ));
-    }
-    atomic::write_json(
-        &path.join(provenance::MANIFEST),
-        &serde_json::to_value(provenance)?,
-    )?;
-    scratch.cleanup()?;
-    candidate.keep();
-    Ok(RuntimeEntry {
-        version: VERSION.into(),
-        generation,
-    })
-}
-
-fn run(command: &mut Command, cancelled: impl FnMut() -> bool) -> io::Result<()> {
-    run_output(command, cancelled).map(|_| ())
-}
-
-fn run_output(command: &mut Command, cancelled: impl FnMut() -> bool) -> io::Result<Vec<u8>> {
-    let output = capture::run_controlled(
-        command,
-        scrapling::limits(Duration::from_secs(80), 64 * 1024),
-        cancelled,
-    )
-    .map_err(|e| io::Error::new(e.kind(), "Scrapling installation process did not finish"))?;
-    if output.exit != 0 {
-        return Err(io::Error::other("Scrapling installation process failed"));
-    }
-    Ok(output.stdout)
-}
-
-fn fetch(url: &str, limit: usize) -> io::Result<Vec<u8>> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(async {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(NETWORK_BUDGET)
-            .build()
-            .map_err(crate::network::failure)?;
-        let mut response = client
-            .get(url)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(crate::network::failure)?;
-        let mut out = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(crate::network::failure)? {
-            if chunk.len() > limit.saturating_sub(out.len()) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Scrapling metadata or wheel exceeds its limit",
-                ));
-            }
-            out.extend_from_slice(&chunk);
-        }
-        Ok(out)
-    })
-}
-
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub mod testing {
-    use super::*;
-
-    pub const VERSION: &str = super::VERSION;
-    pub const WHEEL: &str = super::WHEEL;
-    pub const SHA256: &str = super::SHA256;
-
-    pub fn install_requirements() -> io::Result<String> {
-        provenance::install_requirements()
-    }
-
-    pub fn provenance(
-        report: &[u8],
-        inspection: &[u8],
-        wheel: &Path,
-        source: &str,
-    ) -> io::Result<Value> {
-        serde_json::to_value(super::provenance::validate(
-            report, inspection, wheel, source,
-        )?)
-        .map_err(io::Error::other)
-    }
-
-    pub fn status(root: &Path) -> io::Result<Value> {
-        super::status(root)
-    }
-
-    pub struct PinnedRuntime(super::Runtime);
-
-    impl PinnedRuntime {
-        pub fn python(&self) -> &Path {
-            &self.0.python
-        }
-    }
-
-    pub fn directory(root: &Path) -> PathBuf {
-        super::directory(root)
-    }
-
-    pub fn set_generations(state: &mut ScraplingManifest, active: &str, previous: Option<&str>) {
-        state.active_generation = Some(active.into());
-        state.previous_generation = previous.map(str::to_owned);
-    }
-
-    pub fn active_generation(state: &ScraplingManifest) -> Option<&str> {
-        state.active_generation.as_deref()
-    }
-
-    pub fn read(root: &Path) -> io::Result<ScraplingManifest> {
-        super::read(root)
-    }
-
-    pub fn save(root: &Path, state: &ScraplingManifest) -> io::Result<()> {
-        super::save(root, state)
-    }
-
-    pub fn runtime(
-        root: &Path,
-        state: &ScraplingManifest,
-        generation: &str,
-    ) -> io::Result<PinnedRuntime> {
-        super::runtime(root, state, generation).map(PinnedRuntime)
-    }
-
-    pub fn rollback(root: &Path, pinned: &PinnedRuntime) -> io::Result<()> {
-        super::rollback(root, &pinned.0)
-    }
-
-    pub fn process_metadata(
-        state: &mut ScraplingManifest,
-        response: io::Result<Vec<u8>>,
-    ) -> io::Result<Option<reqwest::Url>> {
-        super::process_metadata(state, response)
-    }
-
-    pub fn candidate(body: &Value) -> Result<reqwest::Url, &'static str> {
-        super::candidate(body)
-    }
-}
+#[path = "scrapling_updates_testing.rs"]
+pub mod testing;

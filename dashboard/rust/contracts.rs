@@ -19,6 +19,7 @@ pub fn error(method: &str, path: &str, status: u16, body: &Value) -> ApiError {
     ApiError {
         message: body["detail"]
             .as_str()
+            .or_else(|| body["error"].as_str())
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| {
@@ -29,7 +30,12 @@ pub fn error(method: &str, path: &str, status: u16, body: &Value) -> ApiError {
                 }
             }),
         status,
-        kind: body["kind"].as_str().unwrap_or("").into(),
+        kind: body["failure_code"]
+            .as_str()
+            .or_else(|| body["code"].as_str())
+            .or_else(|| body["kind"].as_str())
+            .unwrap_or("")
+            .into(),
     }
 }
 fn invalid(kind: &str) -> String {

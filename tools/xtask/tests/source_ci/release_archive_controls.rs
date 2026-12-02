@@ -510,7 +510,7 @@ fn windows_signing_native_fixture() -> TestResult {
     let stage = tmp.0.join("Numera Browser");
     fs::create_dir_all(stage.join("engine"))?;
     let paths = [
-        stage.join("numera.exe"),
+        stage.join("Numera Browser.exe"),
         stage.join("engine/numera-engine.exe"),
         stage.join("engine/numera-browser-runtime.exe"),
     ];

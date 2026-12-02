@@ -244,11 +244,7 @@ fn start_and_wait(journal: &Journal, sha: &str) -> io::Result<()> {
             "Recovery cannot replace an already committed generation",
         ));
     }
-    let executable = journal.root.join(if cfg!(windows) {
-        "numera.exe"
-    } else {
-        "numera"
-    });
+    let executable = journal.root.join(build.shell_name()?);
     let mut command = Command::new(executable);
     command
         .current_dir(&journal.root)

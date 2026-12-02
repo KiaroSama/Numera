@@ -18,6 +18,7 @@ pub(super) fn routes(state: Arc<Profiles>) -> Router {
     Router::new()
         .route("/api/integrations/scrapling/status", get(status))
         .route("/api/integrations/scrapling/extract", post(extract))
+        .route("/api/profiles/{id}/pages", get(pages))
         .route(
             "/api/integrations/scrapling/extractions/{job_id}/cancel",
             post(cancel),
@@ -39,20 +40,37 @@ pub(super) fn routes(state: Arc<Profiles>) -> Router {
 async fn status(State(state): State<Arc<Profiles>>) -> Response {
     blocking(move || Ok(scrapling_updates::status(&state.root)?)).await
 }
+async fn pages(State(state): State<Arc<Profiles>>, Path(id): Path<String>) -> Response {
+    blocking(move || Ok(automation(&state).list_pages(&id)?)).await
+}
+
 async fn extract(
     State(state): State<Arc<Profiles>>,
     Json(input): Json<ExtractRequest>,
 ) -> Response {
-    blocking(move || {
-        let response = scrapling::extract(&state.root, &automation(&state), input, || false)?;
-        serde_json::to_value(response)
-            .map_err(std::io::Error::other)
-            .map_err(Into::into)
+    match super::admission::blocking(move || {
+        scrapling::extract(&state.root, &automation(&state), input, || false)
     })
     .await
-}
-async fn check(State(state): State<Arc<Profiles>>) -> Response {
-    blocking(move || Ok(scrapling_updates::check(&state.root)?)).await
+    {
+        Ok(Ok(response)) => {
+            let status = if response.failure_code
+                == Some(crate::integrations::worker_protocol::Failure::CdpUnsupported)
+            {
+                StatusCode::UNPROCESSABLE_ENTITY
+            } else {
+                StatusCode::OK
+            };
+            (
+                status,
+                [(axum::http::header::CACHE_CONTROL, "no-store")],
+                Json(response),
+            )
+                .into_response()
+        }
+        Ok(Err(error)) => result(Err(error)),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 async fn cancel(State(state): State<Arc<Profiles>>, Path(job_id): Path<String>) -> Response {
     // Cancellation must remain reachable while extraction admission slots are occupied.

@@ -77,7 +77,22 @@ pub fn edit(scope: &str, key: &str, value: &str) -> Result<(), String> {
                 }
             }
         }
-        "parity" => a.parity_form[key] = json!(value),
+        "parity" => {
+            if key == "extract_profile" && a.parity_form[key] != value {
+                a.parity_form["extract_page"] = Value::Null;
+                if !a.chromium_profile(value) && a.parity_form["extract_mode"] == "cdp_attach" {
+                    a.parity_form["extract_mode"] = json!("owned_html");
+                }
+            }
+            if key == "extract_page" {
+                let profile = s(&a.parity_form, "extract_profile");
+                if let Some(page) = a.owned_page(profile, value) {
+                    let origin = s(page, "origin").to_owned();
+                    a.parity_form["extract_origin"] = json!(origin);
+                }
+            }
+            a.parity_form[key] = json!(value);
+        }
         "form" => {
             a.form[key] = json!(value);
             if key == "poolPick"

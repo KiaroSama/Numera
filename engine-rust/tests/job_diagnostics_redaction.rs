@@ -6,6 +6,113 @@ use std::io;
 
 const REDACTED: &str = "[REDACTED]";
 
+#[cfg(feature = "native-product")]
+#[test]
+fn detached_cookie_export_without_destination_creates_no_cli_or_stdio_job()
+-> Result<(), Box<dyn std::error::Error>> {
+    use numera_core::ownership::{
+        capture::{self, Limits, Pipe},
+        tree::OwnedTree,
+    };
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    const MESSAGE: &str = "Detached cookie export requires a destination file (--out <path> or file argument); omit --detach for foreground inline export.";
+    let mut temporary = numera_core::storage::archive_paths::Staging::new(
+        &std::env::temp_dir(),
+        "cookie-destination-admission-",
+    )?;
+    let root = temporary.path()?;
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_numera-engine"));
+        command
+            .arg("--data-dir")
+            .arg(root)
+            .env("NUMERA_LOG_DIR", root.join("logs"))
+            .env_remove("NUMERA_PASSWORD")
+            .env_remove("NUMERA_NATIVE_JOB_GATE")
+            .env_remove("NUMERA_NATIVE_SUPERVISE");
+        command
+    };
+    for format in ["json", "netscape"] {
+        for json_output in [false, true] {
+            let mut cli = command();
+            cli.args([
+                "cookies", "export", "fixture", "--format", format, "--detach",
+            ]);
+            if json_output {
+                cli.arg("--json");
+            }
+            let output = capture::run(
+                &mut cli,
+                Limits {
+                    wall: Duration::from_secs(10),
+                    idle: Duration::from_secs(10),
+                    bytes: 32 * 1024,
+                    cleanup: Duration::from_secs(3),
+                },
+            )?;
+            assert_eq!(output.exit, 1);
+            if json_output {
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&output.stdout)?["error"],
+                    MESSAGE
+                );
+            } else {
+                assert!(String::from_utf8(output.stdout)?.contains(MESSAGE));
+            }
+            assert!(!root.join("jobs").exists());
+        }
+    }
+    let mut mcp = command();
+    mcp.arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut tree = OwnedTree::spawn(&mut mcp)?;
+    let mut input = tree.child_mut().stdin.take().ok_or("MCP stdin missing")?;
+    for (id, format) in [(1, "json"), (2, "netscape")] {
+        input.write_all(&numera_core::mcp::encode(&json!({
+            "jsonrpc":"2.0", "id":id, "method":"tools/call", "params":{
+                "name":"cookies_export", "arguments":{"ref":"fixture", "format":format, "detach":true}
+            }
+        }))?)?;
+    }
+    drop(input);
+    let mut pipe = Pipe::Out(tree.child_mut().stdout.take().ok_or("MCP stdout missing")?);
+    pipe.prepare()?;
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut bytes = Vec::new();
+    loop {
+        assert!(Instant::now() < end, "MCP reply timed out");
+        let mut chunk = [0; 4096];
+        match pipe.available(&mut chunk)? {
+            Some(0) => break,
+            Some(count) => {
+                bytes.extend_from_slice(&chunk[..count]);
+                assert!(bytes.len() <= 16 * 1024);
+            }
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    tree.settle(Duration::from_secs(3))?;
+    let output = String::from_utf8(bytes)?;
+    assert_eq!(output.lines().count(), 2);
+    for (line, id) in output.lines().zip([1, 2]) {
+        let reply: Value = serde_json::from_str(line)?;
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_eq!(reply["result"]["_meta"]["exitCode"], 1);
+        assert_eq!(reply["result"]["structuredContent"]["error"], MESSAGE);
+    }
+    assert!(!root.join("jobs").exists());
+    temporary.cleanup()?;
+    Ok(())
+}
+
 #[test]
 fn the_pipe_filter_redacts_pretty_json_and_drops_incomplete_frames() -> io::Result<()> {
     let pretty = json!({

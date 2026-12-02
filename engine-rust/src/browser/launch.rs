@@ -103,41 +103,28 @@ fn open_selected(
     } else {
         extensions::paths(&profile.extensions, launch.cwd, launch.home).map_err(failure)?
     };
-    let relay = if launch.relay.is_none() {
-        crate::network::relay::proxy_transport(profile.proxy.as_ref())
-            .map_err(failure)?
-            .1
-    } else {
-        None
+    let (proxy, relay) = match launch.relay {
+        Some(url) => (
+            profile
+                .proxy
+                .as_ref()
+                .map(|_| serde_json::json!({"server":url})),
+            None,
+        ),
+        None => crate::network::relay::proxy_transport(profile.proxy.as_ref()).map_err(failure)?,
     };
-    let relay_url = relay
-        .as_ref()
-        .map(crate::network::relay::Relay::url)
-        .transpose()
-        .map_err(failure)?;
     let user_data_dir = path
         .to_str()
         .ok_or_else(|| failure(io::Error::other("Profile path is not Unicode")))?;
-    let prepared_options = match driver {
-        Some(driver) => options::build_registered(
-            &profile,
-            driver,
-            user_data_dir,
-            launch.headless,
-            launch.extra_args,
-            &extensions,
-            launch.relay.or(relay_url.as_deref()),
-        ),
-        None => options::build(
-            &profile,
-            launch.backend,
-            user_data_dir,
-            launch.headless,
-            launch.extra_args,
-            &extensions,
-            launch.relay.or(relay_url.as_deref()),
-        ),
-    };
+    let prepared_options = options::build_prepared(
+        &profile,
+        backend,
+        user_data_dir,
+        launch.headless,
+        launch.extra_args,
+        &extensions,
+        proxy.unwrap_or(Value::Null),
+    );
     let mut options = prepared_options
         .map_err(failure)?
         .as_object()

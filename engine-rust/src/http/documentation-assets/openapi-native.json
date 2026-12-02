@@ -419,6 +419,82 @@
         "x-mcp-tool": "workflow_run"
       }
     },
+    "/api/fleet/start": {
+      "post": {
+        "summary": "Start a fleet of QA profiles",
+        "operationId": "native_fleet_start",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          },
+          {
+            "NativeApiHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeFleetProfiles"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/NativeFleetBatch"
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          }
+        },
+        "x-cli-command": "fleet start",
+        "x-mcp-tool": "fleet_start"
+      }
+    },
+    "/api/fleet/stop": {
+      "post": {
+        "summary": "Stop a fleet of QA profiles",
+        "operationId": "native_fleet_stop",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          },
+          {
+            "NativeApiHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeFleetProfiles"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/NativeFleetBatch"
+          },
+          "400": {
+            "$ref": "#/components/responses/NativeError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          }
+        },
+        "x-cli-command": "fleet stop",
+        "x-mcp-tool": "fleet_stop"
+      }
+    },
     "/api/fleet/sync": {
       "post": {
         "summary": "Apply a fleet action",
@@ -435,14 +511,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
+            "$ref": "#/components/responses/NativeFleetBatch"
           },
           "400": {
             "$ref": "#/components/responses/NativeError400"
@@ -937,8 +1006,8 @@
       "post": {
         "summary": "Extract bounded authorized HTML",
         "operationId": "native_scrapling_extract",
-        "x-mcp-tool": "scrapling_extract",
-        "x-cli-command": "scrapling extract",
+        "x-mcp-tool": "extract",
+        "x-cli-command": "extract",
         "security": [
           {},
           {
@@ -969,7 +1038,14 @@
             "$ref": "#/components/responses/NativeError409"
           },
           "422": {
-            "$ref": "#/components/responses/NativeError422"
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeScraplingResult"
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/NativeError500"
@@ -1538,6 +1614,205 @@
           }
         }
       }
+    },
+    "/api/profiles/{id}/pages": {
+      "get": {
+        "summary": "List pages owned by the running profile",
+        "operationId": "native_list_pages",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "x-cli-command": "pages list",
+        "x-mcp-tool": "list_pages",
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOwnedPages"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "409": {
+            "$ref": "#/components/responses/NativeError409"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NativePortableId"
+            }
+          }
+        ]
+      }
+    },
+    "/api/support": {
+      "get": {
+        "summary": "Read support links and wallet addresses",
+        "operationId": "native_support",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "x-cli-command": "support",
+        "x-mcp-tool": "get_support_info",
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeSupport"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          }
+        }
+      }
+    },
+    "/api/workflows/runs/{run_id}/results": {
+      "get": {
+        "summary": "Read retained extraction results",
+        "operationId": "native_workflow_results",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "x-cli-command": "workflow results",
+        "x-mcp-tool": "workflow_results",
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeRetainedWorkflow"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeWorkflowResultError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeWorkflowResultError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NativePortableId"
+            }
+          }
+        ]
+      }
+    },
+    "/api/workflows/runs/{run_id}/export": {
+      "post": {
+        "summary": "Export retained extraction results",
+        "operationId": "native_workflow_export",
+        "security": [
+          {},
+          {
+            "NativeApiBearer": []
+          }
+        ],
+        "x-cli-command": "workflow export",
+        "x-mcp-tool": "workflow_export",
+        "responses": {
+          "200": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeWorkflowExport"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NativeError401"
+          },
+          "404": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeWorkflowResultError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Operation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeWorkflowResultError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NativePortableId"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeWorkflowExportRequest"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1909,6 +2184,31 @@
             "type": "boolean",
             "default": false,
             "description": "Return a running extraction workflow immediately. QA workflows run inline."
+          },
+          "page_bindings": {
+            "type": "object",
+            "maxProperties": 4,
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "NativeFleetProfiles": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "profile_ids"
+        ],
+        "properties": {
+          "profile_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NativePortableId"
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true
           }
         }
       },
@@ -2038,12 +2338,14 @@
           "mode": {
             "type": "string",
             "enum": [
+              "owned_html",
               "page_html",
               "page_snapshot",
+              "isolated_http",
               "http_isolated",
               "cdp_attach"
             ],
-            "default": "page_html"
+            "default": "owned_html"
           },
           "origin": {
             "type": "string",
@@ -2075,6 +2377,33 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 30000
+          },
+          "page_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_context": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": false
+          },
+          "extract_links": {
+            "type": "boolean",
+            "default": false
+          },
+          "adaptive": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
@@ -2134,6 +2463,41 @@
               "string",
               "null"
             ]
+          },
+          "page_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_generation": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "runtime_generation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NativeExtractionFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2143,7 +2507,12 @@
           "rows",
           "warnings",
           "truncated",
-          "runtime_version"
+          "runtime_version",
+          "page_ref",
+          "session_generation",
+          "runtime_generation",
+          "links",
+          "failure_code"
         ]
       },
       "NativeScraplingStatus": {
@@ -2237,6 +2606,43 @@
                 "enum": [
                   "parser_only"
                 ]
+              },
+              "owned_html": {
+                "type": "boolean"
+              },
+              "isolated_http": {
+                "type": "boolean"
+              },
+              "cdp_attach_engines": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "playwright",
+                    "patchright",
+                    "cloak"
+                  ]
+                }
+              },
+              "cdp_attach_disabled_engines": {
+                "type": "array",
+                "items": {
+                  "const": "camoufox"
+                }
+              },
+              "cdp_attach_runtime_ready": {
+                "type": "boolean"
+              },
+              "features": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "base_href_links",
+                    "skip_file_links",
+                    "adaptive_selectors",
+                    "xpath_scalars",
+                    "executable_path_env"
+                  ]
+                }
               }
             }
           },
@@ -2245,6 +2651,28 @@
             "items": {
               "$ref": "#/components/schemas/NativeScraplingRuntime"
             }
+          },
+          "health": {
+            "enum": [
+              "healthy",
+              "missing",
+              "broken"
+            ]
+          },
+          "version": {
+            "type": "string"
+          },
+          "generation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provenance": {
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2261,7 +2689,11 @@
           "blocked_candidates",
           "auto_update",
           "capabilities",
-          "runtimes"
+          "runtimes",
+          "health",
+          "version",
+          "generation",
+          "provenance"
         ]
       },
       "NativeProductWorkflow": {
@@ -2433,6 +2865,16 @@
                         ],
                         "minimum": 0,
                         "description": "Index into this response artifacts array; null if no preview is available or retention is disabled in stored history."
+                      },
+                      "failure_code": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/NativeExtractionFailure"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
@@ -2443,6 +2885,16 @@
                       "truncated"
                     ]
                   }
+                },
+                "failure_code": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/NativeExtractionFailure"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -2454,43 +2906,32 @@
           },
           "artifacts": {
             "type": "array",
-            "description": "At most64KiB of serialized selected-result previews across the run; omitted from persisted history unless retain_results is true. Truncation is explicit.",
+            "description": "Bounded selected-result previews. Persisted run history has an empty artifacts array; successful retained previews are available via the separate results route.",
             "maxItems": 64,
             "items": {
-              "type": "object",
-              "required": [
-                "profile_id",
-                "step",
-                "origin",
-                "selector",
-                "result"
-              ],
-              "properties": {
-                "profile_id": {
-                  "$ref": "#/components/schemas/NativePortableId"
-                },
-                "step": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 16
-                },
-                "origin": {
-                  "type": "string"
-                },
-                "selector": {
-                  "type": "string",
-                  "maxLength": 512
-                },
-                "result": {
-                  "$ref": "#/components/schemas/NativeScraplingResult"
-                }
-              }
+              "$ref": "#/components/schemas/NativeWorkflowArtifact"
             }
           },
           "retain_results": {
             "type": "boolean",
             "default": false,
             "description": "Explicit consent to retain bounded selected results in run history. Raw page HTML is never stored. Background HTTP and detached CLI runs require true."
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NativeExtractionFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result_expires_at": {
+            "type": [
+              "number",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2927,9 +3368,434 @@
           "source"
         ],
         "additionalProperties": false
+      },
+      "NativeExtractionFailure": {
+        "type": "string",
+        "enum": [
+          "session_missing",
+          "session_stale",
+          "origin_denied",
+          "runtime_invalid",
+          "timeout",
+          "profile_busy",
+          "page_closed",
+          "page_stale",
+          "page_unauthorized",
+          "page_ambiguous",
+          "page_not_found",
+          "cdp_unsupported",
+          "cdp_unavailable",
+          "cdp_runtime_missing"
+        ]
+      },
+      "NativeOwnedPageRef": {
+        "type": "object",
+        "required": [
+          "page_ref",
+          "profile_id",
+          "session_generation",
+          "origin",
+          "title",
+          "active"
+        ],
+        "properties": {
+          "page_ref": {
+            "type": "string"
+          },
+          "profile_id": {
+            "$ref": "#/components/schemas/NativePortableId"
+          },
+          "session_generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "origin": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "NativeOwnedPages": {
+        "type": "object",
+        "required": [
+          "profile_id",
+          "session_generation",
+          "pages"
+        ],
+        "properties": {
+          "profile_id": {
+            "$ref": "#/components/schemas/NativePortableId"
+          },
+          "session_generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NativeOwnedPageRef"
+            },
+            "maxItems": 64
+          }
+        }
+      },
+      "NativeSupportWallet": {
+        "type": "object",
+        "required": [
+          "currency",
+          "network",
+          "address"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          }
+        }
+      },
+      "NativeSupport": {
+        "type": "object",
+        "required": [
+          "project",
+          "version",
+          "repository",
+          "docs",
+          "issues",
+          "thank_you",
+          "wallets"
+        ],
+        "properties": {
+          "project": {
+            "const": "Numera Browser"
+          },
+          "version": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "docs": {
+            "type": "string"
+          },
+          "issues": {
+            "type": "string"
+          },
+          "thank_you": {
+            "type": "string"
+          },
+          "wallets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NativeSupportWallet"
+            },
+            "maxItems": 8,
+            "minItems": 8
+          }
+        }
+      },
+      "NativeWorkflowResultError": {
+        "type": "object",
+        "required": [
+          "code",
+          "error"
+        ],
+        "properties": {
+          "code": {
+            "enum": [
+              "result_expired",
+              "result_unavailable"
+            ]
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "NativeWorkflowExportRequest": {
+        "type": "object",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "enum": [
+              "json",
+              "csv"
+            ]
+          }
+        }
+      },
+      "NativeWorkflowExport": {
+        "type": "object",
+        "required": [
+          "format",
+          "content",
+          "count",
+          "workflow_revision",
+          "run_id"
+        ],
+        "properties": {
+          "format": {
+            "enum": [
+              "json",
+              "csv"
+            ]
+          },
+          "content": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "workflow_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "run_id": {
+            "$ref": "#/components/schemas/NativePortableId"
+          }
+        }
+      },
+      "NativeWorkflowArtifact": {
+        "type": "object",
+        "required": [
+          "profile_id",
+          "step",
+          "step_index",
+          "origin",
+          "selector",
+          "workflow_revision",
+          "page_ref",
+          "runtime_version",
+          "runtime_generation",
+          "truncated",
+          "warnings",
+          "expires_at",
+          "result"
+        ],
+        "properties": {
+          "profile_id": {
+            "$ref": "#/components/schemas/NativePortableId"
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "step_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "origin": {
+            "type": "string"
+          },
+          "selector": {
+            "type": "string"
+          },
+          "workflow_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runtime_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runtime_generation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4
+          },
+          "expires_at": {
+            "type": "number"
+          },
+          "result": {
+            "$ref": "#/components/schemas/NativeScraplingResult"
+          }
+        }
+      },
+      "NativeRetainedWorkflow": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "workflow_id",
+          "workflow_revision",
+          "status",
+          "expires_at",
+          "expired",
+          "artifacts",
+          "steps"
+        ],
+        "properties": {
+          "run_id": {
+            "$ref": "#/components/schemas/NativePortableId"
+          },
+          "workflow_id": {
+            "$ref": "#/components/schemas/NativeWorkflowId"
+          },
+          "workflow_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "enum": [
+              "running",
+              "completed"
+            ]
+          },
+          "expires_at": {
+            "type": "number"
+          },
+          "expired": {
+            "const": false
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NativeWorkflowArtifact"
+            },
+            "maxItems": 64
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
       }
     },
     "responses": {
+      "NativeFleetBatch": {
+        "description": "Batch result. HTTP 200 includes all profile rows even if one or more operations failed. Do not retry an unknown result without checking profile state.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "required": [
+                "action",
+                "outcome",
+                "exit_code",
+                "summary",
+                "results"
+              ],
+              "type": "object",
+              "properties": {
+                "action": {
+                  "enum": [
+                    "launch",
+                    "stop",
+                    "navigate"
+                  ]
+                },
+                "outcome": {
+                  "enum": [
+                    "succeeded",
+                    "partial",
+                    "failed",
+                    "outcome_unknown",
+                    "cancelled"
+                  ]
+                },
+                "exit_code": {
+                  "enum": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    130
+                  ]
+                },
+                "summary": {
+                  "type": "object",
+                  "required": [
+                    "total",
+                    "succeeded",
+                    "failed",
+                    "unknown"
+                  ],
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4
+                    },
+                    "succeeded": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4
+                    },
+                    "failed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4
+                    },
+                    "unknown": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4
+                    }
+                  }
+                },
+                "results": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "profile_id",
+                      "ok",
+                      "error"
+                    ],
+                    "properties": {
+                      "profile_id": {
+                        "type": "string"
+                      },
+                      "ok": {
+                        "type": "boolean"
+                      },
+                      "error": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "NativeError400": {
         "description": "Invalid input or malformed request"
       },

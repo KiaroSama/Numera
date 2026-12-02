@@ -21,6 +21,10 @@ pub(super) fn routes(state: Arc<Profiles>) -> Router {
         .route("/api/workflows/{id}/run", post(run))
         .route("/api/workflows/runs", get(runs))
         .route("/api/workflows/runs/{run_id}/cancel", post(cancel))
+        .route("/api/workflows/runs/{run_id}/results", get(retained))
+        .route("/api/workflows/runs/{run_id}/export", post(export_retained))
+        .route("/api/fleet/start", post(fleet_start))
+        .route("/api/fleet/stop", post(fleet_stop))
         .route("/api/fleet/sync", post(fleet))
         .route(
             "/api/profiles/{id}/ip-check",
@@ -67,6 +71,8 @@ struct Run {
     profile_ids: Vec<String>,
     #[serde(default)]
     background: bool,
+    #[serde(default)]
+    page_bindings: std::collections::BTreeMap<String, String>,
 }
 
 async fn run(
@@ -77,9 +83,14 @@ async fn run(
     blocking(move || {
         let now = crate::native_entry::now()?;
         let store = ProductStore(&state.root);
+        let binding_value = serde_json::to_value(input.page_bindings).map_err(std::io::Error::other)?;
+        let bindings = workflows::page_bindings(Some(&binding_value))?;
         match store.load(&id) {
             Ok(definition) => {
                 let ids = definition.profiles(&input.profile_ids)?;
+                if bindings.keys().any(|profile| !ids.contains(profile)) {
+                    return Err(crate::browser::automation::invalid("Page bindings must reference selected profiles").into());
+                }
                 if input.background {
                     if !definition.retain_results {
                         return Err(crate::browser::automation::invalid(
@@ -106,7 +117,7 @@ async fn run(
                     drop(tokio::task::spawn_blocking(move || {
                         let (_admission, _permit) = (admission, permit);
                         if ProductStore(&state.root)
-                            .execute(&automation(&state), &definition, &ids, run, || false)
+                            .execute(&automation(&state), &definition, &ids, &bindings, run, || false)
                             .is_err()
                         {
                             let log = crate::runtime_log::RuntimeLog::new(
@@ -124,17 +135,17 @@ async fn run(
                 }
                 let run = store.begin(&definition, now)?;
                 let report =
-                    store.execute(&automation(&state), &definition, &ids, run, || false)?;
+                    store.execute(&automation(&state), &definition, &ids, &bindings, run, || false)?;
                 Ok(serde_json::to_value(report).map_err(std::io::Error::other)?)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if input.background {
+                if input.background || !bindings.is_empty() {
                     return Err(crate::browser::automation::invalid(
-                        "Background HTTP runs require an extraction workflow",
+                        "Background runs and page bindings require an extraction workflow",
                     )
                     .into());
                 }
-                let workflow = Workflows(&state.root).load(&id)?;
+                let workflow = Workflows(&state.root).admit_qa(&id)?;
                 let report = workflows::run(
                     &automation(&state),
                     &workflow,
@@ -158,19 +169,91 @@ struct Fleet {
     url: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FleetProfiles {
+    profile_ids: Vec<String>,
+}
+
+async fn fleet_start(
+    State(state): State<Arc<Profiles>>,
+    Json(input): Json<FleetProfiles>,
+) -> Response {
+    fleet_batch(state, input.profile_ids, "launch".into(), None).await
+}
+
+async fn fleet_stop(
+    State(state): State<Arc<Profiles>>,
+    Json(input): Json<FleetProfiles>,
+) -> Response {
+    fleet_batch(state, input.profile_ids, "stop".into(), None).await
+}
+
 async fn fleet(State(state): State<Arc<Profiles>>, Json(input): Json<Fleet>) -> Response {
+    fleet_batch(state, input.profile_ids, input.action, input.url).await
+}
+
+async fn fleet_batch(
+    state: Arc<Profiles>,
+    profile_ids: Vec<String>,
+    action: String,
+    url: Option<String>,
+) -> Response {
     blocking(move || {
         workflows::fleet(
-            &state.engine,
-            &state.sessions,
-            state.browser.as_ref(),
-            &input.profile_ids,
-            &input.action,
-            input.url.as_deref(),
+            &automation(&state),
+            &profile_ids,
+            &action,
+            url.as_deref(),
             crate::native_entry::now()?,
+            || false,
         )
     })
     .await
+}
+
+async fn retained(State(state): State<Arc<Profiles>>, Path(id): Path<String>) -> Response {
+    retained_response(move || ProductStore(&state.root).retained(&id, crate::native_entry::now()?))
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Export {
+    format: String,
+}
+
+async fn export_retained(
+    State(state): State<Arc<Profiles>>,
+    Path(id): Path<String>,
+    Json(input): Json<Export>,
+) -> Response {
+    retained_response(move || {
+        ProductStore(&state.root).export_retained(&id, &input.format, crate::native_entry::now()?)
+    })
+    .await
+}
+
+async fn retained_response(
+    work: impl FnOnce() -> std::io::Result<Value> + Send + 'static,
+) -> Response {
+    match super::admission::blocking(work).await {
+        Ok(Err(error)) if let Some(code) = workflows::product::result_error_code(&error) => {
+            let status = if code == "result_expired" {
+                StatusCode::GONE
+            } else {
+                StatusCode::NOT_FOUND
+            };
+            (
+                status,
+                [(axum::http::header::CACHE_CONTROL, "no-store")],
+                Json(json!({"code":code,"error":error.to_string()})),
+            )
+                .into_response()
+        }
+        Ok(value) => result(value.map_err(Into::into)),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 async fn ip_check(State(state): State<Arc<Profiles>>, Path(id): Path<String>) -> Response {

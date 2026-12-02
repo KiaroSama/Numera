@@ -346,37 +346,27 @@ pub fn additional(root: &Path, case: &Case) -> Result<Vec<(String, Replacement)>
         })
     {
         let path = "engine-rust/src/browser/launch.rs";
-        let bytes = checked_caller(
-            root,
-            case,
-            path,
-            "e0beb21a665fcf2dc5b560f06ac2d6e5b04057543c98db346c75bca954aad99b",
-        )?;
+        let launch_sha = "a99c65de4f4d9f41dba8b8ab6138b919c94d46d87a641b0b41f563c379bb6b44";
+        let bytes = checked_caller(root, case, path, launch_sha)?;
         let options = fs::read(root.join("engine-rust/src/browser/options.rs"))?;
-        // The current builder now preserves every supplied native relay.
-        // Its registered-driver wrapper is unchanged; the selected historical
-        // options blob still supplies the complete build implementation.
-        if super::sha(&options)
-            != "c7a5b494b0671e900b9ff84332849876b7695a5258585169a612984066239342"
-        {
-            return fail("Registered options wrapper changed");
+        let options_sha = "5fba6f578db2c5b5f83ec4536813399048426f0e78aa81dbcb0b605516e08400";
+        if super::sha(&options) != options_sha {
+            return fail("Current prepared options changed");
         }
-        let mut replacement = caller_replacement(
-            case,
-            path,
-            &bytes,
-            source,
-            &[(
-                "Some(driver) => options::build_registered(\n            &profile,\n            driver,",
-                "Some(driver) => options::build(\n            &profile,\n            driver.family().options_backend(),",
-            )],
-        )?;
+        let prepared = "let prepared_options = options::build_prepared(";
+        let historical = "let prepared_options = options::build(";
+        let relay = "        launch.relay.or_else(|| proxy.as_ref().filter(|_| relay.is_some()).and_then(|proxy| proxy[\"server\"].as_str())),";
+        let patches = [
+            (prepared, historical),
+            ("        proxy.unwrap_or(Value::Null),", relay),
+        ];
+        let mut replacement = caller_replacement(case, path, &bytes, source, &patches)?;
         replacement.receipt["historical_source_path"] = "engine-rust/src/browser/options.rs".into();
         replacement.receipt["included_source_sha256"] = super::sha(&options).into();
         replacement.receipt["included_source_path"] = "engine-rust/src/browser/options.rs".into();
         replacement.receipt["selected_primary_bytes_unchanged"] = true.into();
-        replacement.receipt["reviewed_current_caller_change"] = "Only the current build implementation changed to preserve supplied native relay endpoints. The registered-driver wrapper and launch caller are byte-identical to the previously reviewed versions; the selected historical build implementation remains exact.".into();
-        replacement.receipt["reason"] = "Inline only the exact current build_registered wrapper's call to build(...driver.family().options_backend()); every argument, option and ownership path stays unchanged.".into();
+        replacement.receipt["reviewed_current_caller_change"] = "Launch now passes prepared proxy options after selecting the backend and starting any required relay. The frozen builder still takes an optional relay URL.".into();
+        replacement.receipt["reason"] = "Call the frozen builder with the selected backend and the explicit or owned loopback relay URL. Direct proxy options remain the historical builder's responsibility. Relay ownership and selected options bytes are unchanged.".into();
         result.push((path.into(), replacement));
     }
     if let Some(source) = sources
@@ -394,7 +384,7 @@ pub fn additional(root: &Path, case: &Case) -> Result<Vec<(String, Replacement)>
         )?;
         let current = fs::read(root.join("engine-rust/src/mcp_command.rs"))?;
         if super::sha(&current)
-            != "f2feafcd01a9b65fa19ebb26f98b0f32f9c53f15327098798d062ed5de6c7214"
+            != "ba72427ae86da7c8b19eaaa8525e4812e765439bf9b1b7ceeaea52fb1fc8620c"
         {
             return fail("Current finite child-command preparation changed");
         }

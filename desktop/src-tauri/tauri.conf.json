@@ -1,10 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Numera Browser",
-  "version": "0.38.1",
+  "mainBinaryName": "Numera Browser",
+  "version": "0.39.0",
   "identifier": "com.numera.desktop",
   "build": {
-    "frontendDist": "../../dashboard/dist"
+    "frontendDist": "../ui"
   },
   "app": {
     "withGlobalTauri": false,
@@ -17,7 +18,9 @@
         "minWidth": 940,
         "minHeight": 600,
         "center": true,
-        "resizable": true
+        "resizable": true,
+        "backgroundColor": "#0a0c11",
+        "theme": "Dark"
       }
     ],
     "security": {

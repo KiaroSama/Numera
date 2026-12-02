@@ -61,7 +61,7 @@ pub fn call_controlled(
         }
         Err(error) => return Err(error.into()),
     };
-    if name == "scrapling_extract"
+    if matches!(name, "scrapling_extract" | "extract")
         && arguments
             .get("detach")
             .is_some_and(crate::conversion::truth)

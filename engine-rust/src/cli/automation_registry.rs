@@ -74,31 +74,30 @@ pub(super) fn commands() -> Vec<Command> {
         })
         .collect();
     vec![
+        extract_command(),
+        leaf("support", "Show project links and donation addresses").visible_alias("donate"),
+        group("pages", "List pages owned by a running profile", vec![
+            leaf("list", "List owned pages").arg(positional("profile_id", "Profile ID")),
+        ]),
         group("page", "Inspect or interact with a local QA fixture", pages)
             .after_help("Use only a trusted local test fixture and a dedicated QA profile. A standalone action needs a URL; service sessions can reuse the QA tab.\nExample: numera-engine page snapshot --profile qa --url http://127.0.0.1:8080/form --json"),
         group("workflow", "Save and run QA or scoped extraction workflows", vec![
             leaf("list", "List saved workflows"),
             leaf("save", "Save a versioned extraction or local QA workflow").arg(option("workflow", "workflow", "Workflow definition as a JSON object").required(true)),
-            leaf("delete", "Delete a saved QA or extraction workflow; retain run history").arg(positional("id", "Workflow slug")),
+            leaf("delete", "Delete a saved QA or extraction workflow without removing run history").arg(positional("id", "Workflow slug")),
             leaf("run", "Run a saved workflow and return a report for each profile")
                 .arg(positional("id", "Workflow slug")).arg(repeated("profile_ids", "profile", "Profile ID; repeat up to four times. Required for QA."))
+                .arg(repeated("page_bindings", "page-binding", "Bind a profile to an owned page: profile=page_ref"))
                 .after_help("Exit codes: 0 succeeded, 1 failed, 3 partial, 4 outcome unknown, 130 cancelled."),
             leaf("runs", "List saved extraction workflow runs"),
+            leaf("results", "Read retained extraction results").arg(positional("run_id", "Run identifier")),
+            leaf("export", "Export retained extraction results").arg(positional("run_id", "Run identifier"))
+                .arg(option("format", "format", "Export format").value_parser(["json", "csv"]).required(true)),
             leaf("cancel", "Request cancellation of an extraction workflow run").arg(positional("run_id", "Run identifier")),
         ]).after_help("Example: numera-engine workflow run smoke --profile qa --json"),
         group("scrapling", "Optional Scrapling extraction and independent updates", vec![
             leaf("status", "Show Scrapling availability and update state"),
-            leaf("extract", "Extract authorized HTML without sending browser credentials")
-                .arg(option("profile_id", "profile", "Owned profile for a current-page snapshot"))
-                .arg(option("origin", "origin", "Authorized HTTP(S) origin").required(true))
-                .arg(option("url", "url", "Same-origin URL for isolated HTTP"))
-                .arg(option("mode", "mode", "Extraction mode").value_parser(["page_html", "page_snapshot", "http_isolated", "cdp_attach"]))
-                .arg(option("selector", "selector", "Single CSS selector"))
-                .arg(repeated("selectors", "select", "CSS selectors; repeat up to eight times"))
-                .arg(option("job_id", "job-id", "Optional portable request identifier"))
-                .arg(whole("schema_version", "schema-version", "Extraction protocol version"))
-                .arg(whole("max_bytes", "max-bytes", "Maximum HTML snapshot bytes"))
-                .arg(whole("deadline_ms", "deadline-ms", "Total deadline in milliseconds")),
+            extract_command(),
             group("update", "Check and activate the independent Scrapling runtime", vec![
                 leaf("check", "Check upstream metadata without downloading or installing a runtime"),
                 leaf("apply", "Install and test an isolated Scrapling runtime"),
@@ -107,6 +106,10 @@ pub(super) fn commands() -> Vec<Command> {
             ]),
         ]),
         group("fleet", "Control owned QA windows through the running service", vec![
+            leaf("start", "Start up to four owned QA profile windows")
+                .arg(repeated("profile_ids", "profile", "Profile ID; repeat up to four times").required(true)),
+            leaf("stop", "Stop up to four owned QA profile windows")
+                .arg(repeated("profile_ids", "profile", "Profile ID; repeat up to four times").required(true)),
             leaf("sync", "Launch, stop, or navigate up to four profile windows")
                 .arg(option("action", "action", "Action to apply to each profile").value_parser(["launch", "stop", "navigate"]).required(true))
                 .arg(repeated("profile_ids", "profile", "Profile ID; repeat up to four times").required(true))
@@ -133,6 +136,83 @@ pub(super) fn commands() -> Vec<Command> {
         ]).after_help("Example: numera-engine update check --channel all --json"),
         leaf("capabilities", "List supported commands and their MCP input schemas"),
     ]
+}
+
+fn extract_command() -> Command {
+    leaf(
+        "extract",
+        "Extract authorized HTML without sending browser credentials",
+    )
+    .arg(option(
+        "profile_id",
+        "profile",
+        "Owned profile for a current-page snapshot",
+    ))
+    .arg(option("origin", "origin", "Authorized HTTP(S) origin").required(true))
+    .arg(option("url", "url", "Same-origin URL for isolated HTTP"))
+    .arg(option("mode", "mode", "Extraction mode").value_parser([
+        "owned_html",
+        "page_html",
+        "page_snapshot",
+        "isolated_http",
+        "http_isolated",
+        "cdp_attach",
+    ]))
+    .arg(option(
+        "page_ref",
+        "page-ref",
+        "Opaque reference from pages list",
+    ))
+    .arg(option(
+        "base_url",
+        "base-url",
+        "Optional same-origin base URL for links",
+    ))
+    .arg(flag(
+        "new_context",
+        "new-context",
+        "Create a separate context for CDP attachment",
+    ))
+    .arg(flag(
+        "extract_links",
+        "extract-links",
+        "Include bounded HTTP(S) links",
+    ))
+    .arg(flag(
+        "adaptive",
+        "adaptive",
+        "Use adaptive selector matching",
+    ))
+    .arg(option(
+        "selector",
+        "selector",
+        "Single CSS or XPath selector",
+    ))
+    .arg(repeated(
+        "selectors",
+        "select",
+        "CSS or XPath selectors; repeat up to eight times",
+    ))
+    .arg(option(
+        "job_id",
+        "job-id",
+        "Optional portable request identifier",
+    ))
+    .arg(whole(
+        "schema_version",
+        "schema-version",
+        "Extraction protocol version",
+    ))
+    .arg(whole(
+        "max_bytes",
+        "max-bytes",
+        "Maximum HTML snapshot bytes",
+    ))
+    .arg(whole(
+        "deadline_ms",
+        "deadline-ms",
+        "Total deadline in milliseconds",
+    ))
 }
 
 #[cfg(test)]

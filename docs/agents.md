@@ -1,6 +1,6 @@
 # Using Numera Browser without a GUI
 
-In Numera Browser 0.38.1, `numera-engine` runs the Rust CLI, MCP server and Axum HTTP API. Use the CLI for a single command, the HTTP API for the same service the dashboard uses, or MCP for tools that expose input schemas. Both standalone and server modes can use the same data root; do not run two sessions against the same profile.
+In Numera Browser 0.39.0, `numera-engine` runs the Rust CLI, MCP server and Axum HTTP API. Use the CLI for a single command, the HTTP API for the same service the dashboard uses, or MCP for tools that expose input schemas. Both standalone and server modes can use the same data root; do not run two sessions against the same profile.
 
 ## Structured CLI output
 
@@ -46,10 +46,10 @@ numera-engine --data-dir ./qa-data serve --port 8787
 curl --fail --silent --show-error http://127.0.0.1:8787/api/ready
 ```
 
-A 0.38.1 server with authentication enabled returns:
+A 0.39.0 server with authentication enabled returns:
 
 ```json
-{"ok": true, "service": "numera-browser", "version": "0.38.1", "authRequired": true}
+{"ok": true, "service": "numera-browser", "version": "0.39.0", "authRequired": true}
 ```
 
 `/api/ready` does not require a token and does not return profile data. `/api/health` requires authentication when the server is locked. Set `NUMERA_API_TOKEN` in the server environment, or use `numera-engine token create <name>` against the server's data root to mint a named token. Numera shows the token once and stores only its hash. Use `token list` and `token revoke <id>` to manage named credentials. Send them as `Authorization: Bearer <token>`. The HTTP MCP endpoint requires a valid bearer even if the other API routes are unlocked.
@@ -68,10 +68,10 @@ Axum serves the OpenAPI document at `/openapi.json` and its interactive view at 
 
 ### Workflows, capabilities and extraction
 
-- `GET /api/workflows` lists saved definitions; `POST /api/workflows` saves one. Run a definition with `POST /api/workflows/{id}/run`. For extraction workflows with explicit `retain_results:true`, send `{"background":true}` to receive a run ID before completion. The same consent is required for detached CLI runs. Foreground runs return selected rows in bounded `artifacts`; history retains them only when requested. Raw HTML is never stored. Use `GET /api/workflows/runs` for persisted history and `POST /api/workflows/runs/{run_id}/cancel` to request cancellation.
+- `GET /api/workflows` lists saved definitions; `POST /api/workflows` saves one. Run a definition with `POST /api/workflows/{id}/run`. For extraction workflows with explicit `retain_results:true`, send `{"background":true}` to receive a run ID before completion. The same consent is required for detached CLI runs. Pass `page_bindings` as a map from profile IDs to current page references when a run needs specific open pages. Fetch retained results from `GET /api/workflows/runs/{run_id}/results` and request JSON or CSV through `POST /api/workflows/runs/{run_id}/export` with `{"format":"json"}` or `{"format":"csv"}`. Expired results return `410` with `result_expired`. Raw HTML is never stored. Use `GET /api/workflows/runs` for persisted history and `POST /api/workflows/runs/{run_id}/cancel` to request cancellation.
 - Read the aggregate `outcome`, not just the fact that the run ended: `succeeded`, `partial`, `failed`, `cancelled` or `outcome_unknown`. The CLI exit codes are `0`, `3`, `1`, `130` and `4`, respectively. A cancellation request is not proof that work has stopped.
 - `GET /api/profiles/{id}/capabilities` reports the requested platform and launch capability dispositions, and flags incompatible saved profiles. Camoufox includes every known fingerprint field: generated values are `partial`, and Manager settings that are not forwarded are `unsupported`, with reasons. This report does not observe page values. `GET /api/profiles/{id}/effective-identity` reads persisted Camoufox identity metadata. Old records without an engine/resource generation and unsupported generators remain readable with `migration_status: "requires_migration"` and an actionable `migration_reason`. The selected engine/resources and host platform are checked again before replay. `POST /api/profiles/{id}/effective-identity/regenerate` queues regeneration; an active profile can return `409`. Treat raw identity records as private.
-- `GET /api/integrations/scrapling/status` reports the optional worker's availability and versions. `POST /api/integrations/scrapling/extract` accepts an authorized open profile page with the exact origin and a CSS selector. The result can be truncated; do not assume the preview is a complete export. Supply a unique portable `job_id` to request cancellation with `POST /api/integrations/scrapling/extractions/{job_id}/cancel`. HTTP202 confirms a request only; wait for the extraction response to confirm settlement. Cancelling the parser does not close the browser.
+- `GET /api/integrations/scrapling/status` reports Scrapling 0.5.2 runtime health and capabilities. List the profile's current pages with `GET /api/profiles/{id}/pages`. Pass the chosen `page_ref`, its authorized `origin` and `selectors` to `POST /api/integrations/scrapling/extract`. Omit `page_ref` only when a single eligible page matches. `cdp_attach` requires Playwright, Patchright or CloakBrowser and a ready runtime. Camoufox/Firefox uses the HTML parser. The result can be truncated; do not assume the preview is a complete export. Supply a unique portable `job_id` to request cancellation with `POST /api/integrations/scrapling/extractions/{job_id}/cancel`. HTTP202 confirms a request only; wait for the extraction response to confirm settlement. Cancelling the parser does not close the browser.
 - `GET /api/providers/numera-core-v2` describes the NCB-2 contract. The current Manager has no configured executable Core transport and reports `missing`; the paired Core integration remains future work. Contract metadata does not prove a browser installation or authorize fallback to another backend.
 
 ## MCP

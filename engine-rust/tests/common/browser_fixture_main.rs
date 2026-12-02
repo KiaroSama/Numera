@@ -369,6 +369,10 @@ fn rpc(mode: &str, config: Value) -> io::Result<()> {
                     json!({"navigated":config["failed"]!=true})
                 }
             }
+            "page-action" if mode == "fleet" => {
+                seen.push(json!({"operation":operation,"action":request["action"]}));
+                json!({"error":"Fixture did not confirm navigation","timed_out":true})
+            }
             "mouse" => {
                 seen.push(json!({"operation":request["action"],"x":request["x"],"y":request["y"]}));
                 json!({"performed":true})

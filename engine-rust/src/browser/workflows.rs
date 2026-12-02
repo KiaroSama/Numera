@@ -1,11 +1,7 @@
 //! Store repeatable QA steps locally and run them in an owned browser session.
-use super::{
-    automation::{Automation, PageAction, invalid},
-    runtime::Runtime,
-};
+use super::automation::{Automation, PageAction, invalid};
 use crate::{
     conversion::value_text,
-    ownership::registry::Registry,
     storage::{
         atomic,
         paths::safe_id,
@@ -289,7 +285,13 @@ impl Workflows<'_> {
             _ => fs::remove_file(qa_path),
         }
     }
-    pub(crate) fn load(&self, id: &str) -> io::Result<LocalWorkflow> {
+    pub(crate) fn admit_qa(&self, id: &str) -> io::Result<LocalWorkflow> {
+        let lock = product::ProductStore(self.0).definitions_lock()?;
+        let _guard = lock.acquire_configured()?;
+        self.load(id)
+    }
+
+    fn load(&self, id: &str) -> io::Result<LocalWorkflow> {
         let path = self.path(id)?;
         if !path.symlink_metadata()?.file_type().is_file() {
             return Err(invalid("Workflow must be a regular file"));
@@ -320,6 +322,47 @@ fn workflow_id(id: &str) -> io::Result<&str> {
                 Ok(id)
             }
         })
+}
+
+pub(crate) fn page_bindings(
+    value: Option<&Value>,
+) -> io::Result<std::collections::BTreeMap<String, String>> {
+    let mut result = std::collections::BTreeMap::new();
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(result);
+    };
+    let mut insert = |profile: &str, page: &str| {
+        if result.len() >= MAX_PROFILES
+            || safe_id(profile).is_err()
+            || !super::owned_pages::valid_ref(page)
+            || result.insert(profile.to_owned(), page.to_owned()).is_some()
+        {
+            return Err(invalid(
+                "Provide up to four distinct profile-to-page bindings",
+            ));
+        }
+        Ok(())
+    };
+    if let Some(entries) = value.as_object() {
+        for (profile, page) in entries {
+            insert(
+                profile,
+                page.as_str()
+                    .ok_or_else(|| invalid("Page references must be text"))?,
+            )?;
+        }
+    } else if let Some(entries) = value.as_array() {
+        for entry in entries {
+            let (profile, page) = entry
+                .as_str()
+                .and_then(|text| text.split_once('='))
+                .ok_or_else(|| invalid("Use --page-binding profile=page_ref"))?;
+            insert(profile, page)?;
+        }
+    } else {
+        return Err(invalid("Page bindings must be a map"));
+    }
+    Ok(result)
 }
 
 fn profile_ids(ids: &[String]) -> io::Result<&[String]> {
@@ -407,15 +450,28 @@ pub(crate) fn run(
     })
 }
 
+pub(crate) fn fleet_action<'a>(command: &str, action: Option<&'a str>) -> io::Result<&'a str> {
+    match (command, action) {
+        ("start", None) => Ok("launch"),
+        ("stop", None) => Ok("stop"),
+        ("sync", Some(action)) => Ok(action),
+        _ => Err(invalid("Provide a fleet action")),
+    }
+}
+
 pub(crate) fn fleet(
-    repo: &ProfileRepo,
-    sessions: &Registry,
-    runtime: Option<&Runtime>,
+    automation: &Automation<'_>,
     ids: &[String],
     action: &str,
     url: Option<&str>,
     now: f64,
+    mut cancelled: impl FnMut() -> bool,
 ) -> Result<Value, RepoError> {
+    let Automation {
+        repo,
+        sessions,
+        runtime,
+    } = *automation;
     let ids = profile_ids(ids)?;
     let navigation = match (action, url) {
         ("navigate", Some(url)) => Some(PageAction::parse(
@@ -430,10 +486,16 @@ pub(crate) fn fleet(
             .into());
         }
     };
-    let mut results = Vec::new();
+    let mut results = Vec::with_capacity(ids.len());
+    let (mut succeeded, mut failed, mut unknown, mut interrupted) = (0, 0, 0, false);
     let deadline = Instant::now() + BUDGET;
     for id in ids {
         let result = (|| -> Result<(), RepoError> {
+            if cancelled() {
+                return Err(
+                    io::Error::new(io::ErrorKind::Interrupted, "Fleet action cancelled").into(),
+                );
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(io::Error::new(
@@ -462,7 +524,14 @@ pub(crate) fn fleet(
                             profile.startup_urls.clear();
                             runtime.open(session, profile, false, now)
                         })
-                        .map_err(io::Error::other)?
+                        .map_err(|error| {
+                            let kind = match error.kind.as_str() {
+                                "timeout" | "unsettled" => io::ErrorKind::TimedOut,
+                                "cancelled" => io::ErrorKind::Interrupted,
+                                _ => io::ErrorKind::Other,
+                            };
+                            io::Error::new(kind, error)
+                        })?
                         && !sessions.owns(id)?
                     {
                         return Err(io::Error::new(
@@ -502,9 +571,35 @@ pub(crate) fn fleet(
             }
             Ok(())
         })();
+        match &result {
+            Ok(()) => succeeded += 1,
+            Err(RepoError::Io(error)) => match WorkflowOutcome::io(error) {
+                WorkflowOutcome::OutcomeUnknown => unknown += 1,
+                WorkflowOutcome::Cancelled => {
+                    interrupted = true;
+                    failed += 1;
+                }
+                _ => failed += 1,
+            },
+            Err(_) => failed += 1,
+        }
         results.push(json!({"profile_id":id,"ok":result.is_ok(),"error":result.err().map(|e| e.to_string())}));
     }
-    Ok(json!({"action":action,"results":results}))
+    let outcome = if interrupted {
+        WorkflowOutcome::Cancelled
+    } else if succeeded == ids.len() {
+        WorkflowOutcome::Succeeded
+    } else if succeeded != 0 {
+        WorkflowOutcome::Partial
+    } else if unknown != 0 {
+        WorkflowOutcome::OutcomeUnknown
+    } else {
+        WorkflowOutcome::Failed
+    };
+    Ok(
+        json!({"action":action,"outcome":outcome,"exit_code":outcome.exit_code(),
+        "summary":{"total":ids.len(),"succeeded":succeeded,"failed":failed,"unknown":unknown},"results":results}),
+    )
 }
 
 pub(crate) fn profile_ip_check(repo: &ProfileRepo, id: &str, now: f64) -> Result<Value, RepoError> {

@@ -11,15 +11,15 @@
     {
       "metadata": {
         "name": "scrapling",
-        "version": "0.5.1"
+        "version": "0.5.2"
       },
       "download_info": {
-        "url": "https://files.pythonhosted.org/packages/df/85/c1f45d4945606328ca3a2322c349618cfe39d0d99e3261ede8632314a09e/scrapling-0.5.1-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/8f/a2/cb9f61c57267dbc09e9683f63bea9d7d779f207b8ee84bb97c452744b893/scrapling-0.5.2-py3-none-any.whl",
         "archive_info": {
           "hashes": {
-            "sha256": "c9eb0ef22a05e00e19827a179544fea2bc91b663585f637d428453d3b00ceb17"
+            "sha256": "b5a6b5fb98d8c61e60af69ebc7d420dbffcd7c5ea94f2a81491333f57c6a6bda"
           },
-          "hash": "sha256=c9eb0ef22a05e00e19827a179544fea2bc91b663585f637d428453d3b00ceb17"
+          "hash": "sha256=b5a6b5fb98d8c61e60af69ebc7d420dbffcd7c5ea94f2a81491333f57c6a6bda"
         }
       }
     },

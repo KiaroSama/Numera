@@ -61,13 +61,32 @@ fn native_proxy_relay_survives_launch_option_translation() -> io::Result<()> {
         (serde_json::json!({"server":"socks5://127.0.0.1:1"}), false),
     ] {
         profile.proxy = Some(Proxy::from_record(&record, false).map_err(io::Error::other)?);
-        let (_, mut relay) = numera_core::network::relay::proxy_transport(profile.proxy.as_ref())?;
+        let (prepared, mut relay) =
+            numera_core::network::relay::proxy_transport(profile.proxy.as_ref())?;
+        if record["server"]
+            .as_str()
+            .is_some_and(|server| server.starts_with("https://"))
+        {
+            assert!(
+                options::build(
+                    &profile,
+                    "playwright",
+                    "fixture-profile",
+                    true,
+                    &[],
+                    &[],
+                    None
+                )
+                .is_err()
+            );
+        }
         assert_eq!(relay.is_some(), relayed);
         let endpoint = relay.as_ref().map(Relay::url).transpose()?;
         let expected = match endpoint.as_deref() {
             Some(endpoint) => serde_json::json!({"server":endpoint}),
             None => record.clone(),
         };
+        assert_eq!(prepared.as_ref(), Some(&expected));
         for backend in ["playwright", "patchright", "camoufox", "cloak"] {
             let launch = options::build(
                 &profile,
@@ -163,6 +182,8 @@ fn https_proxy_requires_a_trusted_certificate_before_connect() -> io::Result<()>
             let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
             let pem = format!("-----BEGIN CERTIFICATE-----\n{ROOT}\n-----END CERTIFICATE-----\n");
             for trusted in [false, true] {
+                let direct = TcpListener::bind("127.0.0.1:0").await?;
+                let target = direct.local_addr()?.to_string();
                 let listener = TcpListener::bind("127.0.0.1:0").await?;
                 let proxy = proxy(listener.local_addr()?)?;
                 let mut relay = if trusted {
@@ -183,7 +204,7 @@ fn https_proxy_requires_a_trusted_certificate_before_connect() -> io::Result<()>
                         request.push(socket.read_u8().await?);
                     }
                     let request = String::from_utf8_lossy(&request);
-                    assert!(request.starts_with("CONNECT example.test:443 HTTP/1.1\r\n"));
+                    assert!(request.starts_with(&format!("CONNECT {target} HTTP/1.1\r\n")));
                     assert!(
                         request.contains("\r\nProxy-Authorization: Basic dXNlcjpzZWNyZXQ=\r\n")
                     );
@@ -193,7 +214,7 @@ fn https_proxy_requires_a_trusted_certificate_before_connect() -> io::Result<()>
                     socket.shutdown().await
                 };
                 let (response, ()) = tokio::time::timeout(Duration::from_secs(5), async {
-                    tokio::try_join!(exchange(&relay, "example.test:443"), upstream)
+                    tokio::try_join!(exchange(&relay, &target), upstream)
                 })
                 .await??;
                 assert!(response.starts_with(if trusted {
@@ -201,6 +222,13 @@ fn https_proxy_requires_a_trusted_certificate_before_connect() -> io::Result<()>
                 } else {
                     "HTTP/1.1 502"
                 }));
+                if !trusted {
+                    assert!(
+                        tokio::time::timeout(Duration::from_millis(50), direct.accept())
+                            .await
+                            .is_err()
+                    );
+                }
                 relay.close(Duration::from_secs(2))?;
             }
             Ok(())

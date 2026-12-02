@@ -418,58 +418,49 @@ fn detached_cookie_exports_keep_secret_results_out_of_job_logs()
         .as_str()
         .ok_or("Created profile missing")?;
     let store = JobStore::new(root.into());
-    for format in ["json", "netscape"] {
-        for json_output in [false, true] {
-            let mut launch = command();
-            launch.args(["cookies", "export", profile, "--format", format, "--detach"]);
-            if json_output {
-                launch.arg("--json");
-            }
-            // A captured launcher would stop its durable supervisor on exit.
-            let launched = launch.output()?;
-            assert!(launched.status.success());
-            let id = if json_output {
-                serde_json::from_slice::<Value>(&launched.stdout)?["id"]
-                    .as_str()
-                    .ok_or("Detached job ID missing")?
-                    .to_owned()
-            } else {
-                String::from_utf8(launched.stdout)?
-                    .split("Started job ")
-                    .nth(1)
-                    .and_then(|tail| tail.split_whitespace().next())
-                    .ok_or("Human detached job ID missing")?
-                    .to_owned()
-            };
-            let done = finish(&store, &id)?;
-            assert_eq!(done["exit"], 0);
-            let log = fs::read(root.join("jobs").join(format!("{id}.log")))?;
-            assert!(!log.is_empty());
-            assert_no_job_secrets(&log, &[COOKIE]);
-            assert_public_views(root, &id, &[COOKIE])?;
+    for (format, filename, use_flag) in [
+        ("netscape", "explicit cookies.txt", true),
+        ("json", "positional cookies.json", false),
+    ] {
+        let destination = root.join(filename);
+        let mut launch = command();
+        launch.args(["cookies", "export", profile, "--format", format]);
+        if use_flag {
+            launch.arg("--out");
         }
+        // An enclosing capture Job would stop the durable supervisor when the launcher exits.
+        let launched = launch
+            .arg(&destination)
+            .args(["--detach", "--json"])
+            .output()?;
+        assert!(launched.status.success(), "{:?}", launched.stdout);
+        let launched: Value = serde_json::from_slice(&launched.stdout)?;
+        let id = launched["id"]
+            .as_str()
+            .ok_or("Detached export ID missing")?;
+        assert_eq!(finish(&store, id)?["exit"], 0);
+        let exported = fs::read_to_string(destination)?;
+        if format == "json" {
+            assert_eq!(
+                serde_json::from_str::<Value>(&exported)?["cookies"][0]["value"],
+                COOKIE
+            );
+        } else {
+            assert!(
+                exported
+                    .lines()
+                    .any(|line| line.ends_with(&format!("\tsession\t{COOKIE}")))
+            );
+        }
+        let log = fs::read(root.join("jobs").join(format!("{id}.log")))?;
+        assert_no_job_secrets(&log, &[COOKIE]);
+        let metadata = String::from_utf8(log)?;
+        assert!(
+            metadata.contains(filename) && metadata.contains(format),
+            "{metadata}"
+        );
+        assert_public_views(root, id, &[COOKIE])?;
     }
-    let destination = root.join("explicit-cookies.txt");
-    let launched = command()
-        .args([
-            "cookies", "export", profile, "--format", "netscape", "--out",
-        ])
-        .arg(&destination)
-        .args(["--detach", "--json"])
-        .output()?;
-    assert!(launched.status.success());
-    let launched: Value = serde_json::from_slice(&launched.stdout)?;
-    let id = launched["id"]
-        .as_str()
-        .ok_or("Detached export ID missing")?;
-    assert_eq!(finish(&store, id)?["exit"], 0);
-    assert!(
-        fs::read(&destination)?
-            .windows(COOKIE.len())
-            .any(|value| value == COOKIE.as_bytes()),
-        "The explicit export destination lost its cookie result"
-    );
-    assert_public_views(root, id, &[COOKIE])?;
     for entry in fs::read_dir(root.join("jobs"))? {
         let path = entry?.path();
         if path.is_file() {

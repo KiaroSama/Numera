@@ -176,6 +176,9 @@ pub(super) async fn request(
         if response.status() == 401 && alive() {
             change(|a| {
                 a.mode = "locked".into();
+                a.owned_pages.clear();
+                a.workflow_results.clear();
+                a.scrapling_preview = Ok(Value::Null);
                 a.auth_error = error.message.clone();
                 a.form = json!({"token":auth()});
             });
@@ -183,7 +186,18 @@ pub(super) async fn request(
         }
         return Err(error);
     }
-    let v = if path.contains("/cookies/export?") {
+    let v = if path.starts_with("/api/workflows/runs/")
+        && (path.ends_with("/export") || path.ends_with("/results"))
+    {
+        let bytes = bounded_bytes(
+            &response,
+            512 * 1024,
+            "Workflow response exceeded 512 KiB or was unreadable.",
+        )
+        .await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| fail("The engine returned an invalid workflow response."))?
+    } else if path.contains("/cookies/export?") {
         let bytes = bounded_bytes(
             &response,
             16 * 1024 * 1024,

@@ -714,7 +714,7 @@ fn options_caller_controls() -> TestResult {
     assert_eq!(bridge.receipt["selected_primary_bytes_unchanged"], true);
     assert_eq!(
         bridge.receipt["included_source_sha256"],
-        "c7a5b494b0671e900b9ff84332849876b7695a5258585169a612984066239342"
+        "5fba6f578db2c5b5f83ec4536813399048426f0e78aa81dbcb0b605516e08400"
     );
     assert_eq!(
         bridge.receipt["included_source_sha256"],
@@ -722,28 +722,29 @@ fn options_caller_controls() -> TestResult {
     );
     assert_eq!(
         String::from_utf8(bridge.bytes.clone())?,
-        String::from_utf8(launch_before.clone())?.replace(
-            "Some(driver) => options::build_registered(\n            &profile,\n            driver,",
-            "Some(driver) => options::build(\n            &profile,\n            driver.family().options_backend(),"
-        )
+        String::from_utf8(launch_before.clone())?
+            .replace("let prepared_options = options::build_prepared(", "let prepared_options = options::build(")
+            .replace("        proxy.unwrap_or(Value::Null),", "        launch.relay.or_else(|| proxy.as_ref().filter(|_| relay.is_some()).and_then(|proxy| proxy[\"server\"].as_str())),")
     );
     assert_eq!(
         ci::sha(&bridge.bytes),
-        "eaa1f09b309bd2f9126da191f953b147dcbf3573da1ebf686b42706ed7ffba96"
+        "6866db3e2ef2ba102d92c37fbaf63c4d81be6afb01f55d00b8f0a99a9004a62a"
     );
     assert_eq!(fs::read(root.join(OPTIONS))?, options_before);
     assert_eq!(fs::read(root.join(LAUNCH))?, launch_before);
-    for damage in ["options", "wrapper", "launch"] {
+    for damage in ["options", "prepared", "launch"] {
         let wrong = Temp::new("unknown-options-history-caller")?;
         let mut options = options_before.clone();
         let mut launch = launch_before.clone();
         match damage {
             "options" => options.extend_from_slice(b"\n// unreviewed"),
-            "wrapper" => {
+            "prepared" => {
                 let text = String::from_utf8(options)?;
-                let original = "driver.family().options_backend(),";
+                let original = "pub fn build_prepared(";
                 assert_eq!(text.matches(original).count(), 1);
-                options = text.replace(original, "\"playwright\",").into_bytes();
+                options = text
+                    .replace(original, "pub fn changed_prepared(")
+                    .into_bytes();
             }
             "launch" => launch.extend_from_slice(b"\n// unreviewed"),
             _ => unreachable!(),
@@ -758,7 +759,7 @@ fn options_caller_controls() -> TestResult {
             if damage == "launch" {
                 "Current caller changed; review historical ABI bridge"
             } else {
-                "Registered options wrapper changed"
+                "Current prepared options changed"
             }
         );
     }
@@ -816,9 +817,7 @@ fn capture_caller_controls() -> TestResult {
     );
     assert_eq!(
         ci::sha(&bridges[1].1.bytes),
-        // Sanitized identity migration changed the current caller only.
-        // Both historical pipe aliases and selected defect bytes remain exact.
-        "830074f129b5991773566b64541957f1d5a56ad5354a3ce43f68a6166addd854"
+        "9d731917ae833729c6f3afe21987f04c2dbe7a8310292de42a89ad4cf96cdcf3"
     );
     assert_eq!(fs::read(root.join(PRIMARY))?, primary_before);
     assert_eq!(ci::sha(&selected), case.files[PRIMARY]);

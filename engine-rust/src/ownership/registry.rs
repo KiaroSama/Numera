@@ -85,6 +85,19 @@ impl Owner {
         }
     }
 }
+static PAGE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn next_page_generation() -> io::Result<u64> {
+    PAGE_GENERATION
+        .fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |value| value.checked_add(1),
+        )
+        .map(|value| value + 1)
+        .map_err(|_| io::Error::other("Page session generation exhausted"))
+}
+
 struct Entry {
     owner: Owner,
     kind: Kind,
@@ -323,16 +336,40 @@ impl Registry {
         id: &str,
         operation: F,
     ) -> io::Result<Result<T, F>> {
+        let mut operation = Some(operation);
+        let result = self.with_owned_page_details(id, |adapter, _| {
+            operation
+                .take()
+                .ok_or_else(|| io::Error::other("Browser operation already consumed"))?(
+                adapter
+            )
+        })?;
+        match result {
+            Some(result) => Ok(Ok(result)),
+            None => operation
+                .map(Err)
+                .ok_or_else(|| io::Error::other("Browser operation lost")),
+        }
+    }
+
+    pub(crate) fn with_owned_page_details<T, F>(
+        &self,
+        id: &str,
+        operation: F,
+    ) -> io::Result<Option<T>>
+    where
+        F: FnOnce(&mut Adapter, Option<&Value>) -> io::Result<T>,
+    {
         let decision = self.decision(id)?;
         let _guard = decision.lock().map_err(|_| poisoned())?;
         if *self.closed.lock().map_err(|_| poisoned())? {
             return Err(io::Error::other("Session registry is shutting down"));
         }
         if !self.reap_one(id)? {
-            return Ok(Err(operation));
+            return Ok(None);
         }
         let Some(entry) = self.entry(id)? else {
-            return Ok(Err(operation));
+            return Ok(None);
         };
         let mut entry = entry.lock().map_err(|_| poisoned())?;
         match &mut *entry {
@@ -340,8 +377,9 @@ impl Registry {
                 owner: Owner::Browser(adapter),
                 kind: Kind::Launch | Kind::Attach,
                 settling: false,
+                details,
                 ..
-            } => operation(adapter).map(Ok),
+            } => operation(adapter, details.as_ref()).map(Some),
             _ => Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "Profile is busy with a different operation",

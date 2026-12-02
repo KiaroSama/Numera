@@ -58,8 +58,15 @@ original!(
     test_frozen_mode_invokes_the_executable_directly,
     "tests/test_self_command.py::test_frozen_mode_invokes_the_executable_directly",
     {
-        let c = child(Path::new(r"C:\app\numera.exe"), None, &["launch", "abc"]);
-        assert_eq!(c.get_program(), std::ffi::OsStr::new(r"C:\app\numera.exe"));
+        let c = child(
+            Path::new(r"C:\app\Numera Browser.exe"),
+            None,
+            &["launch", "abc"],
+        );
+        assert_eq!(
+            c.get_program(),
+            std::ffi::OsStr::new(r"C:\app\Numera Browser.exe")
+        );
         assert_eq!(c.get_args().collect::<Vec<_>>(), vec!["launch", "abc"]);
         assert!(!c.get_args().any(|s| s == "-m" || s == "numera"));
 
