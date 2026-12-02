@@ -3,7 +3,8 @@ mod tests {
     use super::super::*;
 
     /// Answer one request with `response`, then close. Returns the port.
-    fn stub(response: &'static str) -> u16 {
+    fn stub(response: impl Into<String>) -> u16 {
+        let response = response.into();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -32,6 +33,71 @@ mod tests {
     fn rejects_a_200_from_something_that_is_not_numera() {
         // The whole reason the body is checked: another app can own the port.
         let port = stub("HTTP/1.1 200 OK\r\n\r\n<html>some other server</html>");
+        assert!(!healthy(port));
+    }
+
+    #[test]
+    fn readiness_accepts_formatted_successful_json() {
+        let port = stub("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\n  \"service\": \"numera-browser\",\n  \"ok\": true\n}");
+        assert!(healthy(port));
+    }
+
+    #[test]
+    fn readiness_requires_a_complete_successful_json_body() {
+        for response in [
+            "HTTP/1.1 200 OK\r\n\r\n{\"service\":\"numera-browser\",\"ok\":false}",
+            "HTTP/1.1 200 OK\r\n\r\n{\"service\":\"numera-browser\",\"ok\":\"true\"}",
+            "HTTP/1.1 200 OK\r\nX-Diagnostic: \"service\":\"numera-browser\"\r\n\r\n{\"ok\":true}",
+            "HTTP/1.1 200 OK\r\n\r\n<html>\"service\":\"numera-browser\"</html>",
+            "HTTP/1.1 200 OK\r\n\r\n{\"service\":\"numera-browser\",\"ok\":true",
+            "HTTP/1.1 503 200 Unavailable\r\n\r\n{\"service\":\"numera-browser\",\"ok\":true}",
+            "HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\n{\"service\":\"numera-browser\",\"ok\":true}",
+        ] {
+            assert!(!healthy(stub(response)), "Accepted invalid readiness: {response}");
+        }
+    }
+
+    #[test]
+    fn readiness_finishes_a_sized_body_without_waiting_for_connection_close() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (release, hold) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            assert!(socket.read(&mut request).unwrap() > 0);
+            let body = r#"{"service":"numera-browser","ok":true}"#;
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let _ = hold.recv_timeout(Duration::from_secs(5));
+        });
+        let (send, receive) = std::sync::mpsc::channel();
+        let probe = std::thread::spawn(move || send.send(healthy(port)).unwrap());
+        let result = receive.recv_timeout(Duration::from_millis(1500));
+        let _ = release.send(());
+        server.join().unwrap();
+        probe.join().unwrap();
+        assert!(result.expect("Readiness waited for connection close after a complete body"));
+    }
+
+    #[test]
+    fn readiness_rejects_oversized_json_and_redirects() {
+        let body = format!(
+            r#"{{"service":"numera-browser","ok":true,"padding":"{}"}}"#,
+            "x".repeat(64 * 1024)
+        );
+        let port = stub(format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ));
+        assert!(!healthy(port));
+        let port = stub(
+            "HTTP/1.1 302 Found\r\nLocation: https://example.org/\r\nContent-Length: 0\r\n\r\n",
+        );
         assert!(!healthy(port));
     }
 
