@@ -89,7 +89,7 @@ static PAGE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 
 pub(crate) fn next_page_generation() -> io::Result<u64> {
     PAGE_GENERATION
-        .fetch_update(
+        .try_update(
             std::sync::atomic::Ordering::Relaxed,
             std::sync::atomic::Ordering::Relaxed,
             |value| value.checked_add(1),

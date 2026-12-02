@@ -6,7 +6,7 @@ use crate::{
     ownership::registry::Registry,
     storage::repo::{ProfileRepo, RepoError},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::Path;
 
 pub struct Cookies<'a> {

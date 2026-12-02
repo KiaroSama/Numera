@@ -10,6 +10,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
+    process::ExitCode,
 };
 pub struct Native {
     installation: Option<Installation>,

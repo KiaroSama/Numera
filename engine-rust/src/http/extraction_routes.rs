@@ -72,6 +72,9 @@ async fn extract(
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
+async fn check(State(state): State<Arc<Profiles>>) -> Response {
+    blocking(move || Ok(scrapling_updates::check(&state.root)?)).await
+}
 async fn cancel(State(state): State<Arc<Profiles>>, Path(job_id): Path<String>) -> Response {
     // Cancellation must remain reachable while extraction admission slots are occupied.
     match crate::integrations::extraction_control::cancel(&state.root, &job_id) {
