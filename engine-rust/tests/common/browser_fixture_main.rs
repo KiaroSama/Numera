@@ -46,12 +46,128 @@ fn companion(config: &Value, key: &str, extension: &str) -> Option<String> {
         })
     })
 }
+fn attach_log(level: &str, phase: &str, error: Option<&io::Error>) {
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    eprintln!(
+        "[unix={}.{:03}] [{level}] [attach-fixture] phase={phase} kind={:?} os={:?}",
+        time.as_secs(),
+        time.subsec_millis(),
+        error.map(io::Error::kind),
+        error.and_then(io::Error::raw_os_error)
+    );
+}
+fn attach_remaining(deadline: Instant) -> io::Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Attach request deadline expired"))
+}
+fn attach_request(
+    stream: &mut std::net::TcpStream,
+    port: u16,
+    queries: Option<&str>,
+    query_count: &mut usize,
+    progress: Option<&str>,
+) -> io::Result<()> {
+    let mut phase = "configure";
+    let result = (|| {
+        // Winsock accepts inherit the listener's nonblocking mode. Establish
+        // the stream mode explicitly before applying finite socket deadlines.
+        stream.set_nonblocking(false)?;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        write(progress, &json!({"phase":"accepted","bytes":0}))?;
+        attach_log("DEBUG", "accepted", None);
+        phase = "request-header";
+        let mut request = [0_u8; 4096];
+        let mut used = 0;
+        loop {
+            if used == request.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Attach request header exceeds 4096 bytes",
+                ));
+            }
+            stream.set_read_timeout(Some(attach_remaining(deadline)?))?;
+            let count = match stream.read(&mut request[used..]) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if count == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "Attach request ended before its complete header",
+                ));
+            }
+            used += count;
+            write(progress, &json!({"phase":"read","bytes":used}))?;
+            if request[..used].windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                break;
+            }
+        }
+        if !request[..used].starts_with(b"GET /json/version HTTP/1.1\r\n")
+            && !request[..used].starts_with(b"GET /json/version HTTP/1.0\r\n")
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unexpected attach URL",
+            ));
+        }
+        *query_count += 1;
+        if let Some(path) = queries {
+            fs::write(path, query_count.to_string())?;
+        }
+        phase = "response";
+        let body = json!({"Browser":"Fixture Chromium","webSocketDebuggerUrl":format!("ws://127.0.0.1:{port}/devtools/browser/fixture")}).to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let mut remaining = response.as_bytes();
+        while !remaining.is_empty() {
+            stream.set_write_timeout(Some(attach_remaining(deadline)?))?;
+            let count = match stream.write(remaining) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if count == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "Attach response write stopped",
+                ));
+            }
+            remaining = &remaining[count..];
+        }
+        attach_log("DEBUG", "response-complete", None);
+        Ok(())
+    })();
+    if let Err(error) = &result {
+        let level = if matches!(
+            error.kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock | io::ErrorKind::UnexpectedEof
+        ) {
+            "WARNING"
+        } else {
+            "ERROR"
+        };
+        attach_log(level, phase, Some(error));
+        let _ = write(
+            progress,
+            &json!({"phase":"failed","kind":format!("{:?}", error.kind()),"os":error.raw_os_error()}),
+        );
+    }
+    result
+}
 fn attach(
     port: u16,
     queries: Option<String>,
+    progress: Option<String>,
 ) -> io::Result<(Arc<AtomicBool>, std::thread::JoinHandle<io::Result<()>>)> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", port))?;
     listener.set_nonblocking(true)?;
+    attach_log("INFO", "listening", None);
     let stop = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&stop);
     let thread = std::thread::spawn(move || {
@@ -59,22 +175,12 @@ fn attach(
         while !signal.load(Ordering::Acquire) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
-                    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
-                    let mut request = [0; 4096];
-                    let count = stream.read(&mut request)?;
-                    if !String::from_utf8_lossy(&request[..count]).contains("/json/version") {
-                        return Err(io::Error::other("Unexpected attach URL"));
-                    }
-                    query_count += 1;
-                    if let Some(path) = &queries {
-                        fs::write(path, query_count.to_string())?;
-                    }
-                    let body=json!({"Browser":"Fixture Chromium","webSocketDebuggerUrl":format!("ws://127.0.0.1:{port}/devtools/browser/fixture")}).to_string();
-                    write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
+                    attach_request(
+                        &mut stream,
+                        port,
+                        queries.as_deref(),
+                        &mut query_count,
+                        progress.as_deref(),
                     )?;
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -222,6 +328,7 @@ fn rpc(mode: &str, config: Value) -> io::Result<()> {
                     server = Some(attach(
                         arg.parse().map_err(io::Error::other)?,
                         present(&config, "queries"),
+                        present(&config, "attach_progress"),
                     )?);
                     let value = if config["capture_with_first"] == true {
                         json!({"request":request,"first":std::env::var("NUMERA_ADAPTER_FIRST_PAGE").ok()})

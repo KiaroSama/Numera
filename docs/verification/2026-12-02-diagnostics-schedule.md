@@ -17,3 +17,32 @@ Controls cover vault off/on, new and historical diagnostics, human/JSON/MCP view
 ## Review contract
 
 Follow owner Rules, hooks and the exact Spec Kit chain. Re-run existing sealing, ownership, historical-source and native CI gates. Check author and committer email are both `Kiaro.Sama.Dev@gmail.com`. The publishing auditor may open/update this PR only; the owner's reviewer performs merge or justified closure under those Rules.
+
+## Hosted attach fixture follow-up — issue #136
+
+The initial PR Windows functional job143066841198 failed the unchanged original
+foreground attach case after20.98s. The failure artifact proved outer process
+settlement but omitted SDK child stderr; its original socket error is therefore
+not known. The fixture nevertheless had two concrete defects: Winsock accepted
+streams could retain the listener's nonblocking mode, and one TCP read was
+incorrectly treated as a complete HTTP header.
+
+The corrected fixture explicitly restores blocking mode, waits for CRLFCRLF
+within4096 bytes, and shares one absolute1s deadline across request reads and
+response writes. It rejects incomplete-header EOF. Timestamped severity logs
+record only safe phase/error categories/native codes. Optional test rendezvous
+records only consumed-byte counts. Existing product timeouts, owner semantics
+and the original cli_launch_parity source remain unchanged.
+
+A deterministic new case ran against the literal old fixture, with no new
+rendezvous support: request line + unfinished header + TCP write EOF. It failed
+because the old fixture returned160 HTTP response bytes and a zero exit after
+owned settlement. After correction both supplemental cases passed, including
+observed delayed/fragmented delivery, full response, acknowledged close, actual
+exit, original-owner cleanup, absent claim and closed listener. The unchanged
+original foreground case passed too: **3 passing cases, no skips** on pinned
+Rust1.100.1/Linux. The new target is registered in native CI. Require fresh
+Windows functional execution before claiming that platform's gate is closed.
+
+Sources: [Microsoft accept semantics](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-accept),
+[pinned Rust Windows socket source](https://github.com/rust-lang/rust/blob/1.100.1/library/std/src/sys/net/connection/socket/windows.rs).

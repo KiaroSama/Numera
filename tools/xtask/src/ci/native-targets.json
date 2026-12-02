@@ -1,5 +1,6 @@
 [
   "application_routes_parity",
+  "attach_fixture_regressions",
   "auth_middleware_parity",
   "auth_policy_parity",
   "backend_options_and_identity",
