@@ -34,7 +34,7 @@ flate2 = "1.1.10"
 # Already in the tree via tauri; used only for the job object that stops the
 # engine outliving a force-killed shell.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_JobObjects",
     "Win32_System_Threading", # gates the limit structs
