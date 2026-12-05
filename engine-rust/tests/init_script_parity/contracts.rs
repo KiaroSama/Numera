@@ -20,6 +20,21 @@ pub(super) fn artifact() -> Result<()> {
         root().join("browser-page-rust/generated/receipt.json"),
     )?)?;
     compiler_artifact::validate(root(), artifact, &receipt)?;
+    let lock = include_str!("../../../browser-page-rust/Cargo.lock");
+    let printer = &receipt["source_printer"];
+    let version = printer["version"].as_str().ok_or("Oxc version missing")?;
+    for name in ["oxc_allocator", "oxc_codegen", "oxc_parser", "oxc_span"] {
+        let checksum = printer["crate_sha256"][name]
+            .as_str()
+            .ok_or("Oxc checksum missing")?;
+        let entry = format!(
+            "[[package]]\nname = {name:?}\nversion = {version:?}\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = {checksum:?}\n"
+        );
+        assert!(
+            lock.contains(&entry),
+            "Receipt does not match locked {name}"
+        );
+    }
     let mut changed = artifact.to_vec();
     changed[0] ^= 1;
     assert!(compiler_artifact::validate(root(), &changed, &receipt).is_err());

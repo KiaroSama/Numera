@@ -21,16 +21,16 @@ pub const PATH_REMAPPING: [&str; 5] = [
 /// The lockfile/source receipt also pins every transitive host dependency.
 pub fn printer_policy() -> Value {
     json!({
-        "name":"oxc","version":"0.160.0",
+        "name":"oxc","version":"0.161.0",
         "mode":"parse_expression+CodegenOptions::minify+print_expression",
         "source_type":"cjs","preserve_parentheses":true,
         "regex_pattern_validation":true,"semantic_transforms":false,
         "identifier_mangling":false,"ascii_only":false,
         "crate_sha256":{
-            "oxc_allocator":"fff8d79a61ccac3b777cc79317a3f1b8afdaa86489532d427c7eb42e1370790a",
-            "oxc_codegen":"bfd23bfa766e8f74bdd02783a09bc6bc8ad22bb11cb69b44969473cc40606576",
-            "oxc_parser":"2bba04afea1b900540dd4e2cd75d86ffff57f9e4c1dcfe68702314c9a81841da",
-            "oxc_span":"109cc73d34598dd5f93f5cfcbca2c4ab139b78aec59cece5ff65212ece878f92"
+            "oxc_allocator":"84b1723fb6a3bd521659a976b67d0b97daf11cd3ac8eb4ca0661395161f958a8",
+            "oxc_codegen":"72c320b0c504a571f3a23c5726830ca369016d243558f7522a8c9629c26a9f18",
+            "oxc_parser":"f6ad3e7ca77b3c9569989e3aa05bd77446d30dc0afaafa4645f2508cc39b92c6",
+            "oxc_span":"872cb168b63871a8103d16ef544257a82747484a47705fb7ffbe0dec878ed018"
         }
     })
 }

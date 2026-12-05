@@ -21,7 +21,7 @@ Generated output is not an alternative authored implementation. The controller
 keeps its existing 1 MiB serialized SDK request limit for initialization and
 probe requests.
 
-The host compiler then parses the generated factory with Oxc 0.160.0 and prints
+The host compiler then parses the generated factory with Oxc 0.161.0 and prints
 the expression with `CodegenOptions::minify()`. It explicitly validates regular
 expression patterns, preserves parentheses, and runs no semantic, scope or
 identifier-mangling passes. The original generated banner, named factory and

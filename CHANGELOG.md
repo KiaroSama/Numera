@@ -4,6 +4,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+- Update `windows-sys` to 0.101.0 for the engine, desktop shell, and lifecycle tests. Retain the existing Windows input and log retention behavior.
+- Update the browser JavaScript printer to Oxc 0.161.0. The browser runtime bytes are unchanged; the compiler receipt records the new locked inputs.
+
 ## [0.40.0] - 2026-12-02
 
 - Recover retained workflow results from older runs and verify the optional parser in CI (#138).

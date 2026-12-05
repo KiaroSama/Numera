@@ -191,7 +191,7 @@ fn remove_inactive(path: &Path, observed: &Metadata) -> io::Result<()> {
     if info.nNumberOfLinks != 1 {
         return Ok(());
     }
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: DELETE access was requested; exact structure/class/size. Deletion
     // targets this checked handle, not a potentially replaced pathname.
     if unsafe {
