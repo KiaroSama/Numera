@@ -59,6 +59,10 @@ pub fn execute(command: &mut Command, seconds: u64) -> Result<capture::Output> {
     let mut natural = None;
     let mut initial_reason = "not-observed";
     let mut natural_reason = "not-observed";
+    #[cfg(windows)]
+    let mut job_details = String::new();
+    #[cfg(not(windows))]
+    let job_details = "";
     let mut partial = [Vec::new(), Vec::new()];
     let wall = Duration::from_secs(seconds);
     #[cfg(windows)]
@@ -83,16 +87,14 @@ pub fn execute(command: &mut Command, seconds: u64) -> Result<capture::Output> {
             #[cfg(windows)]
             if let capture::Observation::BeforeCleanupSample {
                 leader_exited: true,
-                natural_reason: "accounting-cap",
+                natural_reason: "accounting-cap" | "live-member",
                 ..
             } = &event
             {
-                // Exited handles can precede the Job's empty accounting on Windows.
+                // Windows can finish tearing down Job members after the leader exits.
                 let end = (std::time::Instant::now() + Duration::from_secs(2)).min(wall_deadline);
                 while std::time::Instant::now() < end {
-                    if !matches!(tree.all_job_members_exited(), Ok(true))
-                        || !matches!(tree.complete_job_empty(), Ok(false))
-                    {
+                    if !matches!(tree.complete_job_empty(), Ok(false)) {
                         break;
                     }
                     std::thread::sleep(
@@ -109,6 +111,12 @@ pub fn execute(command: &mut Command, seconds: u64) -> Result<capture::Output> {
             {
                 natural = *natural_settlement;
                 natural_reason = *reason;
+                #[cfg(windows)]
+                if natural != Some(true)
+                    && let Ok(members) = tree.job_member_diagnostics()
+                {
+                    job_details = format!("\nWindows Job members: {members}");
+                }
             }
         },
         |index, bytes| {
@@ -127,7 +135,7 @@ pub fn execute(command: &mut Command, seconds: u64) -> Result<capture::Output> {
         Ok(output) => output,
         Err(error) => {
             eprintln!(
-                "Vendor provisioning capture failed: {error}\nNatural settlement: {natural:?} ({initial_reason}, {natural_reason})\nCaptured stdout:\n{}\nCaptured stderr:\n{}",
+                "Vendor provisioning capture failed: {error}\nNatural settlement: {natural:?} ({initial_reason}, {natural_reason}){job_details}\nCaptured stdout:\n{}\nCaptured stderr:\n{}",
                 diagnostic(&partial[0]),
                 diagnostic(&partial[1])
             );
@@ -137,7 +145,7 @@ pub fn execute(command: &mut Command, seconds: u64) -> Result<capture::Output> {
     if result.exit != 0 || natural != Some(true) {
         return Err(Box::new(VendorRefusal {
             diagnostic: format!(
-                "Vendor provisioning command failed (exit={}, natural_settlement={natural:?}, reason={natural_reason}, initial_reason={initial_reason})\nCaptured stdout:\n{}\nCaptured stderr:\n{}",
+                "Vendor provisioning command failed (exit={}, natural_settlement={natural:?}, reason={natural_reason}, initial_reason={initial_reason}){job_details}\nCaptured stdout:\n{}\nCaptured stderr:\n{}",
                 result.exit,
                 diagnostic(&result.stdout),
                 diagnostic(&result.stderr)

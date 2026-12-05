@@ -343,8 +343,7 @@ jobs:
     name: Required real SDK (${{ matrix.os }}, ${{ matrix.engine }})
     needs: [coverage, dashboard]
     runs-on: ${{ matrix.os }}
-    # Cold Windows Camoufox builds also need time to upload evidence and save the cache.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && matrix.engine == 'camoufox' && 45 || 35 }}
+    timeout-minutes: 35
     concurrency:
       group: ${{ matrix.engine == 'cloak' && 'numera-cloak-vendor-seat' || format('numera-sdk-{0}-{1}-{2}', github.run_id, matrix.os, matrix.engine) }}
       cancel-in-progress: false

@@ -34,10 +34,10 @@
   "source_printer": {
     "ascii_only": false,
     "crate_sha256": {
-      "oxc_allocator": "fff8d79a61ccac3b777cc79317a3f1b8afdaa86489532d427c7eb42e1370790a",
-      "oxc_codegen": "bfd23bfa766e8f74bdd02783a09bc6bc8ad22bb11cb69b44969473cc40606576",
-      "oxc_parser": "2bba04afea1b900540dd4e2cd75d86ffff57f9e4c1dcfe68702314c9a81841da",
-      "oxc_span": "109cc73d34598dd5f93f5cfcbca2c4ab139b78aec59cece5ff65212ece878f92"
+      "oxc_allocator": "84b1723fb6a3bd521659a976b67d0b97daf11cd3ac8eb4ca0661395161f958a8",
+      "oxc_codegen": "72c320b0c504a571f3a23c5726830ca369016d243558f7522a8c9629c26a9f18",
+      "oxc_parser": "f6ad3e7ca77b3c9569989e3aa05bd77446d30dc0afaafa4645f2508cc39b92c6",
+      "oxc_span": "872cb168b63871a8103d16ef544257a82747484a47705fb7ffbe0dec878ed018"
     },
     "identifier_mangling": false,
     "mode": "parse_expression+CodegenOptions::minify+print_expression",
@@ -46,12 +46,12 @@
     "regex_pattern_validation": true,
     "semantic_transforms": false,
     "source_type": "cjs",
-    "version": "0.160.0"
+    "version": "0.161.0"
   },
   "source_sha256": {
-    "browser-page-rust/Cargo.lock": "3305a5b0324567a717741212f69d6f94eb6c67e75b644b298c8247a04c299a14",
-    "browser-page-rust/Cargo.toml": "b40b0cf06965dcbabe64f64bbd55d499c677156af9f4c4932bb08990083c16eb",
-    "browser-page-rust/src/artifact.rs": "1e16dbfb2ba437f8e528f1ba8407ee1ab80b2d44100b6b4c54372b6f5f1227b3",
+    "browser-page-rust/Cargo.lock": "d01f0bcbb5fb457d89c74e8be8ebccc5e05a67d7e18f11351a2d0922706f7142",
+    "browser-page-rust/Cargo.toml": "b41352b42e54847b89c1287bed47b23492068198eb1e8ae54c88bdf637adefc3",
+    "browser-page-rust/src/artifact.rs": "4f409c6af5ab087c3e080146d9cc7d2f2b565215ce6410a2cb8e6244affd71e3",
     "browser-page-rust/src/bin/browser-page-build.rs": "ea0f5a4aad47d4cebcd7f8a88c0a2bf7e9c38694be3e8ce1a27061434ce834f4",
     "browser-page-rust/src/identity.rs": "13439ae3f2ccc78baf5eb782fe7151f91f0997b5866ab76fcc02230c8e4bc642",
     "browser-page-rust/src/lib.rs": "a224dd625e2f024128a806da3da7403362bfd51a18f569ecb180b5d59148c302",
